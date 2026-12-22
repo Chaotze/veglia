@@ -21,6 +21,8 @@
 #include <errno.h>
 #include <sys/stat.h>
 #ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <process.h>
 #include <direct.h>
@@ -28,6 +30,11 @@
 #else
 #include <unistd.h>
 #include <sys/wait.h>
+#include <sys/socket.h>
+#include <sys/select.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <fcntl.h>
 #include <dirent.h>
 #endif
 
@@ -157,6 +164,7 @@ static void cleanup_temp(void) {
   g_temp[0] = 0;
 }
 
+#ifndef _WIN32
 /* 把 HOME / XDG / WebView 数据重定向到临时目录，避免在系统里留下文件 */
 static void redirect_user_dirs(void) {
   char p[1300];
@@ -174,6 +182,7 @@ static void redirect_user_dirs(void) {
   SETENV("VEGLIA_GUI_DATA_DIR", "data");
 #undef SETENV
 }
+#endif
 
 /* ---------- 自身路径 / 嵌入后端 ---------- */
 static void self_path(char *out, size_t n) {
@@ -334,7 +343,7 @@ static int spawn_backend(const char *exe, char *const extra[], int nextra) {
   ZeroMemory(&si, sizeof si);
   si.cb = sizeof si;
   ZeroMemory(&g_proc, sizeof g_proc);
-  if (!CreateProcessA(NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &g_proc)) return -1;
+  if (!CreateProcessA(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &g_proc)) return -1;
   g_spawned = 1;
   return 0;
 }
@@ -373,20 +382,93 @@ static void kill_backend(void) {
 }
 #endif
 
-/* 轮询 HTTP 就绪（curl 在 macOS/Linux/Windows 10+ 均可用） */
+static void url_host_port(const char *url, char *host, size_t hn, int *port) {
+  const char *p = strstr(url, "://");
+  p = p ? p + 3 : url;
+  const char *slash = strchr(p, '/');
+  const char *end = slash ? slash : p + strlen(p);
+  const char *colon = memchr(p, ':', (size_t) (end - p));
+  if (colon) {
+    size_t n = (size_t) (colon - p);
+    if (n >= hn) n = hn - 1;
+    memcpy(host, p, n);
+    host[n] = 0;
+    *port = atoi(colon + 1);
+  } else {
+    size_t n = (size_t) (end - p);
+    if (n >= hn) n = hn - 1;
+    memcpy(host, p, n);
+    host[n] = 0;
+    *port = 80;
+  }
+}
+
+static int tcp_ready(const char *host, int port) {
+#ifdef _WIN32
+  static int wsa_ready = 0;
+  if (!wsa_ready) {
+    WSADATA d;
+    if (WSAStartup(MAKEWORD(2, 2), &d) != 0) return 0;
+    wsa_ready = 1;
+  }
+#endif
+  struct sockaddr_in addr;
+  memset(&addr, 0, sizeof addr);
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons((unsigned short) port);
+  if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) {
+    if (!strcmp(host, "localhost")) addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    else return 0;
+  }
+  int s = (int) socket(AF_INET, SOCK_STREAM, 0);
+  if (s < 0) return 0;
+#ifdef _WIN32
+  u_long nb = 1;
+  ioctlsocket(s, FIONBIO, &nb);
+#else
+  int fl = fcntl(s, F_GETFL, 0);
+  fcntl(s, F_SETFL, fl | O_NONBLOCK);
+#endif
+  int ok = 0;
+  if (connect(s, (struct sockaddr *) &addr, sizeof addr) == 0) {
+    ok = 1;
+  } else {
+    fd_set wf;
+    FD_ZERO(&wf);
+    FD_SET(s, &wf);
+    struct timeval tv;
+    tv.tv_sec = 0;
+    tv.tv_usec = 150 * 1000;
+    if (select(s + 1, NULL, &wf, NULL, &tv) > 0) {
+      int err = 0;
+#ifdef _WIN32
+      int el = sizeof err;
+#else
+      socklen_t el = sizeof err;
+#endif
+      if (getsockopt(s, SOL_SOCKET, SO_ERROR, (char *) &err, &el) == 0 && err == 0) ok = 1;
+    }
+  }
+#ifdef _WIN32
+  closesocket(s);
+#else
+  close(s);
+#endif
+  return ok;
+}
+
+/* 轮询后端端口就绪（纯套接字，无外部依赖） */
 static int wait_ready(const char *url, int timeout_ms) {
-  char health[1200];
-  snprintf(health, sizeof health, "%sapi/health", url);
-  char cmd[1500];
+  char host[256];
+  int port = 0;
+  url_host_port(url, host, sizeof host, &port);
   for (int t = 0; t < timeout_ms; t += 100) {
+    if (tcp_ready(host, port)) return 0;
 #ifdef _WIN32
     Sleep(100);
-    snprintf(cmd, sizeof cmd, "curl -s -o NUL -m 1 \"%s\" >NUL 2>&1", health);
 #else
     usleep(100 * 1000);
-    snprintf(cmd, sizeof cmd, "curl -s -o /dev/null -m 1 '%s' >/dev/null 2>&1", health);
 #endif
-    if (system(cmd) == 0) return 0;
   }
   return -1;
 }
@@ -444,6 +526,15 @@ static void prepare_runtime_dir(void) {
   if (chdir(rt) != 0) { /* 保持原工作目录 */ }
 }
 
+#ifdef _WIN32
+/* 双击启动时控制台只属于本进程；从终端启动时还包含 cmd/powershell 等父进程 */
+static int launched_from_console(void) {
+  DWORD pids[8];
+  DWORD n = GetConsoleProcessList(pids, 8);
+  return n > 1;
+}
+#endif
+
 int main(int argc, char **argv) {
   const char *backend = getenv("VEGLIA_BACKEND");
   const char *title = "Veglia";
@@ -496,7 +587,9 @@ int main(int argc, char **argv) {
   if (!backend || !*backend) {
 #ifdef _WIN32
     char ext_path[1300], rt_path[1300];
-    join_path(ext_path, sizeof ext_path, g_temp, "veglia-backend.exe");
+    char bname[64];
+    snprintf(bname, sizeof bname, "veglia-%s.exe", g_end);
+    join_path(ext_path, sizeof ext_path, g_temp, bname);
     join_path(rt_path, sizeof rt_path, g_temp, "rt");
     if (extract_embedded(self, ext_path, rt_path) == 0) {
       backend = embedded_backend;
@@ -549,8 +642,12 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
   if (force_gui) want_gui = 1;
   else if (no_webui) want_gui = 0;
-  else if (GetConsoleWindow() == NULL) want_gui = 1; /* 双击 → 图形界面 */
-  else want_gui = 0;                                  /* 控制台 → 命令行语义 */
+  else if (GetConsoleWindow() == NULL) want_gui = 1;       /* 无控制台 → 图形界面 */
+  else if (!launched_from_console()) {                     /* 双击：独占控制台 → 隐藏并进入图形界面 */
+    ShowWindow(GetConsoleWindow(), SW_HIDE);
+    FreeConsole();
+    want_gui = 1;
+  } else want_gui = 0;                                     /* 控制台 → 命令行语义 */
 #else
   if (no_webui) want_gui = 0;
   else want_gui = 1;
