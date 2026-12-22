@@ -489,7 +489,9 @@ pkg_darwin_dmg() { # <end> <arch> <backend> <shell>
 }
 
 # ---------------- 打包：Linux AppImage ----------------
-appimagetool_ok() { # <path> <arch x86_64|aarch64>
+# AppImage = 官方 runtime-<arch> + squashfs（mksquashfs 生成）。直接拼接，避免 appimagetool
+# 在交叉/模拟环境下的架构识别与依赖问题。
+appimage_runtime_ok() { # <path> <arch x86_64|aarch64>
   local f="$1" a="$2" want
   [ -s "$f" ] || return 1
   [ "$(od -An -tx1 -N4 "$f" 2>/dev/null | tr -d ' \n')" = "7f454c46" ] || return 1
@@ -498,36 +500,25 @@ appimagetool_ok() { # <path> <arch x86_64|aarch64>
   return 0
 }
 
-ensure_appimagetool() { # <arch x86_64|aarch64>
-  local a="$1" apparch="x86_64"; [ "$a" = aarch64 ] && apparch="aarch64"
-  local f="$ROOT/.cache/appimagetool/appimagetool-$apparch.AppImage"
-  if ! appimagetool_ok "$f" "$a"; then
+ensure_appimage_runtime() { # <arch x86_64|aarch64>
+  local a="$1"
+  local f="$ROOT/.cache/appimage-runtime/runtime-$a"
+  if ! appimage_runtime_ok "$f" "$a"; then
     mkdir -p "$(dirname "$f")"
     have curl || return 1
-    local url="https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-$apparch.AppImage"
-    local want_len=""
-    want_len="$(curl -fsSLI --max-time 60 "$url" 2>/dev/null | awk 'tolower($1)=="content-length:"{v=$2} END{gsub(/\r/,"",v); print v}')"
-    local try
-    for try in 1 2 3; do
-      rm -f "$f"
-      curl -fsSL --retry 3 --max-time 600 -o "$f" "$url" || continue
-      chmod +x "$f"
-      appimagetool_ok "$f" "$a" || continue
-      if [ -n "$want_len" ]; then
-        local got; got="$(wc -c < "$f" | tr -d ' \n')"
-        [ "$got" = "$want_len" ] || continue
-      fi
-      break
-    done
+    rm -f "$f"
+    curl -fsSL --retry 3 --max-time 300 -o "$f" \
+      "https://github.com/AppImage/AppImageKit/releases/download/continuous/runtime-$a" || { rm -f "$f"; return 1; }
+    chmod +x "$f"
   fi
-  appimagetool_ok "$f" "$a" || { rm -f "$f"; return 1; }
+  appimage_runtime_ok "$f" "$a" || { rm -f "$f"; return 1; }
   echo "$f"
 }
 
 pkg_linux_appimage() { # <end> <arch> <backend> <shell>
   local e="$1" a="$2" backend="$3" shell="$4"
   local apparch="x86_64"; [ "$a" = aarch64 ] && apparch="aarch64"
-  local tool; tool="$(ensure_appimagetool "$a")" || { warn "$e linux ${a}：appimagetool 下载失败，跳过 AppImage"; return 1; }
+  local runtime; runtime="$(ensure_appimage_runtime "$a")" || { warn "$e linux ${a}：AppImage runtime 下载失败，跳过 AppImage"; return 1; }
   local stage="$STAGE_ROOT/veglia-$e-linux-$a-gui"
   fresh "$stage"
   local appdir="$stage/AppDir"
@@ -565,35 +556,23 @@ APPRUN
   local name="veglia-$e-linux-$a-gui.AppImage"
   rm -f "$DIST/$name"
   local plat="linux/amd64"; [ "$a" = aarch64 ] && plat="linux/arm64"
-  if [ "$HOST_OS" = linux ] && [ "$(uname -m)" = "$apparch" ]; then
-    ( cd "$appdir" && ARCH="$apparch" APPIMAGE_EXTRACT_AND_RUN=1 "$tool" --no-appstream "$appdir" "$DIST/$name" ) || return 1
-  else
-    local img; img="$(linux_image "$plat")" || { warn "$e linux ${a}：缺少 docker 镜像，跳过 AppImage"; return 1; }
-    local cid
-    cid="$(docker create --platform "$plat" -w /tmp "$img" bash -lc "set -e; command -v file >/dev/null || { apt-get update -qq >/dev/null && apt-get install -y -qq file >/dev/null; }; mkdir -p /tmp/AppDir /out; ARCH=$apparch APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool --no-appstream /tmp/AppDir /out/app.AppImage")" || { echo "[release] appimage docker create failed" >&2; return 1; }
-    docker cp "$tool" "$cid":/tmp/appimagetool >/dev/null 2>&1 || { echo "[release] docker cp appimagetool failed" >&2; docker rm -f "$cid" >/dev/null; return 1; }
-    # 校验容器内 appimagetool 与目标容器架构一致（避免 Exec format error）
-    local host_magic; host_magic="$(od -An -tx1 -j18 -N2 "$tool" | tr -d ' \n')"
-    local want_magic="3e00"; [ "$a" = aarch64 ] && want_magic="b700"
-    if [ "$host_magic" != "$want_magic" ]; then
-      echo "[release] appimagetool arch mismatch ($host_magic != $want_magic)" >&2
-      docker rm -f "$cid" >/dev/null 2>&1; return 1
-    fi
-    docker cp "$appdir/." "$cid":/tmp/AppDir >/dev/null 2>&1 || { echo "[release] docker cp AppDir failed" >&2; docker rm -f "$cid" >/dev/null; return 1; }
-    local alog; alog="$(mktemp "${TMPDIR:-/tmp}/veglia-appimage.XXXXXX.log")"
-    if docker start -a "$cid" >"$alog" 2>&1; then
-      rm -f "$alog"
-      docker cp "$cid":/out/app.AppImage "$DIST/$name" >/dev/null 2>&1 || { docker rm -f "$cid" >/dev/null; return 1; }
-      chmod +x "$DIST/$name"
-      docker rm -f "$cid" >/dev/null 2>&1
-    else
-      echo "[release] appimagetool failed:" >&2
-      tail -20 "$alog" | sed 's/^/    | appimagetool: /' >&2
-      rm -f "$alog"
-      docker rm -f "$cid" >/dev/null 2>&1
-      return 1
-    fi
+  local img; img="$(linux_image "$plat")" || { warn "$e linux ${a}：缺少 docker 镜像，跳过 AppImage"; return 1; }
+  local sqfs="$stage/AppDir.squashfs"
+  local cid
+  cid="$(docker create --platform "$plat" -w / "$img" bash -lc "set -e; command -v mksquashfs >/dev/null || { apt-get update -qq >/dev/null && apt-get install -y -qq squashfs-tools >/dev/null; }; mkdir -p /out; mksquashfs /AppDir /out/AppDir.squashfs -root-owned -noappend -comp gzip -b 131072 -quiet")" || { echo "[release] appimage docker create failed" >&2; return 1; }
+  docker cp "$appdir/." "$cid":/AppDir >/dev/null 2>&1 || { echo "[release] docker cp AppDir failed" >&2; docker rm -f "$cid" >/dev/null; return 1; }
+  local slog; slog="$(mktemp "${TMPDIR:-/tmp}/veglia-squashfs.XXXXXX.log")"
+  if ! docker start -a "$cid" >"$slog" 2>&1; then
+    echo "[release] mksquashfs failed:" >&2
+    tail -20 "$slog" | sed 's/^/    | mksquashfs: /' >&2
+    rm -f "$slog"; docker rm -f "$cid" >/dev/null 2>&1; return 1
   fi
+  rm -f "$slog"
+  docker cp "$cid":/out/AppDir.squashfs "$sqfs" >/dev/null 2>&1 || { echo "[release] docker cp squashfs failed" >&2; docker rm -f "$cid" >/dev/null 2>&1; return 1; }
+  docker rm -f "$cid" >/dev/null 2>&1
+  [ -s "$sqfs" ] || return 1
+  cat "$runtime" "$sqfs" > "$DIST/$name" || return 1
+  chmod +x "$DIST/$name"
   [ -s "$DIST/$name" ] || return 1
   ok "$name"
 }
