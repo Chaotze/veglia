@@ -164,8 +164,14 @@ docker_build() {
     fi
     rm -f "$tarball"
   fi
-  docker start -a "$cid" >/dev/null 2>&1
+  local dlog
+  dlog="$(mktemp "${TMPDIR:-/tmp}/veglia-docker.XXXXXX.log")"
+  docker start -a "$cid" >"$dlog" 2>&1
   local rc=$?
+  if [ $rc -ne 0 ]; then
+    tail -20 "$dlog" | sed 's/^/    | docker: /' >&2
+  fi
+  rm -f "$dlog"
   if [ $rc -eq 0 ] && [ -n "$cout" ]; then
     if [ -d "$hout" ]; then rm -rf "$hout"; fi
     docker cp "$cid":"$cout" "$hout" >/dev/null 2>&1 || rc=1
@@ -535,12 +541,12 @@ APPRUN
   local name="veglia-$e-linux-$a-gui.AppImage"
   rm -f "$DIST/$name"
   local plat="linux/amd64"; [ "$a" = aarch64 ] && plat="linux/arm64"
-  if [ "$HOST_OS" = linux ] && [ "$(uname -m)" = "$apparch" ] && have file; then
+  if [ "$HOST_OS" = linux ] && [ "$(uname -m)" = "$apparch" ]; then
     ( cd "$appdir" && ARCH="$apparch" APPIMAGE_EXTRACT_AND_RUN=1 "$tool" --no-appstream "$appdir" "$DIST/$name" >/dev/null 2>&1 ) || return 1
   else
     local img; img="$(linux_image "$plat")" || { warn "$e linux ${a}：缺少 docker 镜像，跳过 AppImage"; return 1; }
     local cid
-    cid="$(docker create --platform "$plat" -w /tmp "$img" bash -lc "set -e; command -v file >/dev/null || { apt-get update -qq >/dev/null && apt-get install -y -qq file >/dev/null; }; mkdir -p /tmp/AppDir /out; ARCH=$apparch APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool --no-appstream /tmp/AppDir /out/app.AppImage >/dev/null" 2>/dev/null)" || return 1
+    cid="$(docker create --platform "$plat" -w /tmp "$img" bash -lc "set -e; mkdir -p /tmp/AppDir /out; ARCH=$apparch APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool --no-appstream /tmp/AppDir /out/app.AppImage >/dev/null" 2>/dev/null)" || return 1
     docker cp "$tool" "$cid":/tmp/appimagetool >/dev/null 2>&1 || { docker rm -f "$cid" >/dev/null; return 1; }
     docker cp "$appdir/." "$cid":/tmp/AppDir >/dev/null 2>&1 || { docker rm -f "$cid" >/dev/null; return 1; }
     if docker start -a "$cid" >/dev/null 2>&1; then
