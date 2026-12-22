@@ -4,7 +4,7 @@
   内置默认值 < 共享配置文件 veglia.ini < 端自有配置文件 analyzer.ini < 环境变量 < 命令行参数
 
 共享配置文件查找顺序：$VEGLIA_CONFIG → ./veglia.ini → ./config/veglia.ini → /etc/veglia/veglia.ini
-自有配置文件查找顺序：$ANALYZER_CONFIG → ./analyzer.ini → ./config/analyzer.ini
+自有配置文件查找顺序：$VEGLIA_ANALYZER_CONFIG（兼容 $ANALYZER_CONFIG）→ ./analyzer.ini → ./config/analyzer.ini
 
 所有端共用同一份 veglia.ini 时只需 [broker] 等公共段；各段均可缺省。
 """

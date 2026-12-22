@@ -14,7 +14,7 @@ const char *conf_get(const char *section, const char *key);
 
 // 配置文件定位：优先显式路径（环境变量或 --config），否则在常见位置探测
 // shared: VEGLIA_CONFIG → veglia.ini → config/veglia.ini → /etc/veglia/veglia.ini
-// own:    PUBLISHER_CONFIG → publisher.ini → config/publisher.ini
+// own:    VEGLIA_PUBLISHER_CONFIG（兼容 PUBLISHER_CONFIG）→ publisher.ini → config/publisher.ini
 // 返回 0 成功
 int conf_discover(char *shared, size_t n_shared, char *own, size_t n_own);
 

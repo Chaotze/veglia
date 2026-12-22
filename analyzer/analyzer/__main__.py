@@ -19,12 +19,12 @@ from .store import Store
 
 def main() -> int:
     ap = argparse.ArgumentParser(prog="veglia-analyzer", description=f"Veglia 数据分析端 v{VERSION}")
-    ap.add_argument("--host", help="HTTP 监听地址（HTTP_HOST）")
-    ap.add_argument("--port", type=int, help="HTTP 端口（HTTP_PORT）")
-    ap.add_argument("--mqtt-host", help="broker 地址（MQTT_HOST）")
-    ap.add_argument("--mqtt-port", type=int, help="broker 端口（MQTT_PORT）")
-    ap.add_argument("--mqtt-url", help="mqtt://host:port（MQTT_URL）")
-    ap.add_argument("--data-dir", help="数据目录（DATA_DIR）")
+    ap.add_argument("--host", help="HTTP 监听地址（VEGLIA_HTTP_HOST）")
+    ap.add_argument("--port", type=int, help="HTTP 端口（VEGLIA_HTTP_PORT）")
+    ap.add_argument("--mqtt-host", help="broker 地址（VEGLIA_MQTT_HOST）")
+    ap.add_argument("--mqtt-port", type=int, help="broker 端口（VEGLIA_MQTT_PORT）")
+    ap.add_argument("--mqtt-url", help="mqtt://host:port（VEGLIA_MQTT_URL）")
+    ap.add_argument("--data-dir", help="数据目录（VEGLIA_DATA_DIR）")
     ap.add_argument("--web-root", help="Web 静态资源目录（默认包内 web/）")
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--gui", dest="webui", action="store_true", help="启动后自动打开浏览器（默认）")

@@ -16,14 +16,15 @@ import (
 )
 
 func main() {
-	port := flag.Int("port", 0, "HTTP 端口（HTTP_PORT）")
-	host := flag.String("host", "", "HTTP 监听地址（HTTP_HOST）")
-	mqttURL := flag.String("mqtt-url", "", "MQTT 地址 mqtt://host:port（MQTT_URL）")
-	mqttHost := flag.String("mqtt-host", "", "MQTT 地址（MQTT_HOST）")
-	mqttPort := flag.Int("mqtt-port", 0, "MQTT 端口（MQTT_PORT）")
-	clientID := flag.String("client-id", "", "MQTT client id（MQTT_CLIENT_ID）")
+	port := flag.Int("port", 0, "HTTP 端口（VEGLIA_HTTP_PORT）")
+	host := flag.String("host", "", "HTTP 监听地址（VEGLIA_HTTP_HOST）")
+	mqttURL := flag.String("mqtt-url", "", "MQTT 地址 mqtt://host:port（VEGLIA_MQTT_URL）")
+	mqttHost := flag.String("mqtt-host", "", "MQTT 地址（VEGLIA_MQTT_HOST）")
+	mqttPort := flag.Int("mqtt-port", 0, "MQTT 端口（VEGLIA_MQTT_PORT）")
+	clientID := flag.String("client-id", "", "MQTT client id（VEGLIA_MQTT_CLIENT_ID）")
 	noWebUI := flag.Bool("no-webui", false, "不自动打开浏览器（无头/服务端）")
 	flag.BoolVar(noWebUI, "no-gui", false, "同 --no-webui（兼容旧参数）")
+	forceGUI := flag.Bool("gui", false, "启动后自动打开浏览器（默认）")
 	flag.Parse()
 
 	cli := map[string]string{}
@@ -72,7 +73,7 @@ func main() {
 		errCh <- srv.ListenAndServe()
 	}()
 	log.Printf("[http] UI 与 API 已就绪: http://%s:%d/", cfg.HTTPHost, cfg.HTTPPort)
-	if guiEnabled(*noWebUI) {
+	if guiEnabled(*noWebUI, *forceGUI) {
 		go waitAndOpen(cfg.HTTPHost, cfg.HTTPPort)
 	}
 

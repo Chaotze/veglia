@@ -13,9 +13,12 @@ import (
 )
 
 // guiEnabled 解析 WebUI 自动打开开关：CLI > 环境变量 > 默认开启
-func guiEnabled(noWebUI bool) bool {
+func guiEnabled(noWebUI, forceGUI bool) bool {
 	if noWebUI {
 		return false
+	}
+	if forceGUI {
+		return true
 	}
 	if v, ok := os.LookupEnv("VEGLIA_WEBUI"); ok {
 		switch strings.ToLower(strings.TrimSpace(v)) {
