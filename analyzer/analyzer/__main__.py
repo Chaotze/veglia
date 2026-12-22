@@ -25,11 +25,7 @@ def main() -> int:
     ap.add_argument("--mqtt-port", type=int, help="broker 端口（VEGLIA_MQTT_PORT）")
     ap.add_argument("--mqtt-url", help="mqtt://host:port（VEGLIA_MQTT_URL）")
     ap.add_argument("--data-dir", help="数据目录（VEGLIA_DATA_DIR）")
-    ap.add_argument("--web-root", help="Web 静态资源目录（默认包内 web/）")
-    g = ap.add_mutually_exclusive_group()
-    g.add_argument("--gui", dest="webui", action="store_true", help="启动后自动打开浏览器（默认）")
-    g.add_argument("--no-webui", "--no-gui", dest="webui", action="store_false", help="不自动打开浏览器（无头/服务端）")
-    ap.set_defaults(webui=None)
+    ap.add_argument("--web-root", help="Web 静态资源目录覆盖（默认使用内嵌资源）")
     args = ap.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -80,34 +76,6 @@ def main() -> int:
         await asyncio.gather(*tasks, return_exceptions=True)
         await store.flush(force=True)
         store.close()
-
-    # 默认在服务就绪后打开默认浏览器；--no-webui / VEGLIA_WEBUI=0（兼容 VEGLIA_GUI=0）关闭
-    import os as _os
-    webui = args.webui
-    if webui is None:
-        env = (_os.environ.get("VEGLIA_WEBUI") or _os.environ.get("VEGLIA_GUI") or "1").strip().lower()
-        webui = env not in ("0", "false", "no", "off")
-
-    def _open_ui() -> None:
-        import time, webbrowser
-        host = "127.0.0.1" if cfg.http_host in ("0.0.0.0", "", "::") else cfg.http_host
-        url = f"http://{host}:{cfg.http_port}/"
-        import urllib.request
-        for _ in range(150):
-            try:
-                urllib.request.urlopen(url + "api/health", timeout=1).read()
-                break
-            except Exception:
-                time.sleep(0.1)
-        try:
-            webbrowser.open(url)
-            logging.getLogger("veglia.analyzer").info("[gui] 已在默认浏览器打开 %s", url)
-        except Exception as exc:
-            logging.getLogger("veglia.analyzer").warning("[gui] 打开浏览器失败：%s", exc)
-
-    if webui:
-        import threading
-        threading.Thread(target=_open_ui, daemon=True).start()
 
     try:
         loop.run_until_complete(run())

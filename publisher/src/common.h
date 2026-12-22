@@ -39,7 +39,4 @@ void fmt_num(buf_t *b, double v, int dec);
 // 把毫秒间隔格式化为 "1.2s" / "3m20s"
 void fmt_duration(double seconds, char *out, size_t n);
 
-// 用系统默认浏览器打开 URL（失败静默）
-void open_browser(const char *url);
-
 #endif

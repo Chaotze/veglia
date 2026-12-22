@@ -1,17 +1,16 @@
 /* shell.c — Veglia 桌面套壳（跨平台 webview 原生窗口）
  * 职责：准备临时运行目录（WebView 数据/XDG/HOME 全部重定向到 tmp，退出即删）→
- *       拉起后端（--no-webui）→ 等待 HTTP 就绪 → 用 webview 原生窗口加载 UI。
+ *       拉起后端 → 等待 HTTP 就绪 → 用 webview 原生窗口加载 UI。
  * 关闭窗口时结束子进程并清理临时目录。
  *
  * 平台约定：
- *   macOS / Linux：本程序是图形化程序（.app / AppImage），无窗口参数时默认 GUI；
- *                  --no-webui 透传给后端并直接无头运行。
+ *   macOS / Linux：本程序是图形化程序（.app / AppImage），启动即打开原生窗口。
  *   Windows：单 exe 二合一（后端以尾部附加方式嵌入，运行时释放到临时目录）。
- *            双击（无控制台）→ GUI；控制台启动 → 命令行语义（默认 WebUI，--no-webui 关闭，
- *            --gui 强制打开图形窗口）。
+ *            双击（无控制台）→ 图形窗口；控制台启动 → 命令行语义（仅监听，不打开浏览器）；
+ *            --gui 强制打开图形窗口。
  *
  * 用法：veglia-<end>-gui [--backend PATH] [--url URL] [--title T] [--width W] [--height H]
- *                        [--no-webui] [--gui] [-- 后端参数...]
+ *                        [--gui] [-- 后端参数...]
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -503,12 +502,11 @@ static void open_in_browser(const char *url) {
 #endif
 }
 
-/* 在 GUI 模式下运行后端：无头后端 + 可选分析端数据目录 */
+/* 在 GUI 模式下运行后端：可选分析端数据目录 */
 static int spawn_gui_backend(char *const passthru[], int npass) {
   char *args[80];
   int n = 0;
   for (int i = 0; i < npass && n < 70; i++) args[n++] = passthru[i];
-  args[n++] = (char *) "--no-webui";
   static char data_arg[1300];
   static char data_flag[32] = "--data-dir";
   if (!strcmp(g_end, "analyzer")) {
@@ -530,7 +528,7 @@ static void prepare_runtime_dir(void) {
 
   const char *rt = g_runtime[0] ? g_runtime : getenv("VEGLIA_RUNTIME_DIR");
 #ifdef __APPLE__
-  /* .app：工作目录切到 Contents/Resources（web/examples 所在处） */
+  /* .app：工作目录切到 Contents/Resources（examples 所在处） */
   char res[1200];
   snprintf(res, sizeof res, "%s/../Resources", g_exe_dir);
   struct stat st;
@@ -560,7 +558,6 @@ int main(int argc, char **argv) {
   const char *url_env = getenv("VEGLIA_URL");
   if (url_env && *url_env) snprintf(g_url, sizeof g_url, "%s", url_env);
   int width = 1280, height = 860;
-  int no_webui = 0;
   int force_gui = 0;
   int url_set = (url_env && *url_env);
 
@@ -578,8 +575,9 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "--title") && i + 1 < argc) title = argv[++i];
     else if (!strcmp(argv[i], "--width") && i + 1 < argc) width = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--height") && i + 1 < argc) height = atoi(argv[++i]);
-    else if (!strcmp(argv[i], "--no-webui") || !strcmp(argv[i], "--no-gui")) no_webui = 1;
+#ifdef _WIN32
     else if (!strcmp(argv[i], "--gui")) force_gui = 1;
+#endif
     else { if (npass < 60) passthru[npass++] = argv[i]; }
   }
   if (dashdash > 0) for (int i = dashdash; i < argc && npass < 60; i++) passthru[npass++] = argv[i];
@@ -593,48 +591,15 @@ int main(int argc, char **argv) {
   int want_gui;
 #ifdef _WIN32
   if (force_gui) want_gui = 1;
-  else if (no_webui) want_gui = 0;
   else if (GetConsoleWindow() == NULL) want_gui = 1;       /* 无控制台 → 图形界面 */
   else if (!launched_from_console()) {                     /* 双击：独占控制台 → 隐藏并进入图形界面 */
     ShowWindow(GetConsoleWindow(), SW_HIDE);
     FreeConsole();
     want_gui = 1;
-  } else want_gui = 0;                                     /* 控制台 → 命令行语义 */
+  } else want_gui = 0;                                     /* 控制台 → 命令行语义（仅监听） */
 #else
-  want_gui = no_webui ? 0 : 1;
+  want_gui = 1;
   (void) force_gui;
-#endif
-
-#ifndef _WIN32
-  /* 命令行形态：不创建临时目录，直接 exec 后端（默认 WebUI，--no-webui 透传） */
-  if (!want_gui) {
-    static char guessed[1024];
-    if (!backend || !*backend) {
-      const char *ends[] = {"publisher", "analyzer", "subscriber"};
-      for (int i = 0; i < 3 && (!backend || !*backend); i++) {
-        char cand[1200];
-        snprintf(cand, sizeof cand, "%s/veglia-%s", g_exe_dir, ends[i]);
-        struct stat st;
-        if (stat(cand, &st) != 0) continue;
-        if (!strcmp(cand, self)) continue;
-        snprintf(guessed, sizeof guessed, "%s", cand);
-        backend = guessed;
-      }
-    }
-    if (!backend || !*backend) {
-      fprintf(stderr, "[shell] 需要 --backend 或 VEGLIA_BACKEND\n");
-      return 2;
-    }
-    char *args[66];
-    int n = 0;
-    args[n++] = (char *) backend;
-    for (int i = 0; i < npass && n < 62; i++) args[n++] = passthru[i];
-    if (no_webui) args[n++] = (char *) "--no-webui";
-    args[n] = NULL;
-    execv(backend, args);
-    perror("execv");
-    return 1;
-  }
 #endif
 
   if (make_temp_dir() != 0) {
@@ -708,9 +673,9 @@ int main(int argc, char **argv) {
   snprintf(g_backend, sizeof g_backend, "%s", backend);
   detect_end(g_backend);
   if (!strcmp(title, "Veglia")) {
-    if (!strcmp(g_end, "publisher")) title = "Veglia · 发布端";
-    else if (!strcmp(g_end, "analyzer")) title = "Veglia · 分析端";
-    else if (!strcmp(g_end, "subscriber")) title = "Veglia · 订阅端";
+    if (!strcmp(g_end, "publisher")) title = "Veglia Publisher";
+    else if (!strcmp(g_end, "analyzer")) title = "Veglia Analyzer";
+    else if (!strcmp(g_end, "subscriber")) title = "Veglia Subscriber";
   }
   if (!url_set) {
     int port = default_port(g_end);
@@ -726,7 +691,7 @@ int main(int argc, char **argv) {
   prepare_runtime_dir();
 
 #ifdef _WIN32
-  /* 控制台形态：直接运行后端（透传参数；--no-webui 时补上 --no-webui），结束后清理临时目录 */
+  /* 控制台形态：直接运行后端（透传参数），结束后清理临时目录 */
   if (!want_gui) {
     char cmd[4096];
     snprintf(cmd, sizeof cmd, "\"%s\"", g_backend);
@@ -740,7 +705,6 @@ int main(int argc, char **argv) {
         strncat(cmd, passthru[i], sizeof(cmd) - strlen(cmd) - 1);
       }
     }
-    if (no_webui) strncat(cmd, " --no-webui", sizeof(cmd) - strlen(cmd) - 1);
     STARTUPINFOA si;
     ZeroMemory(&si, sizeof si);
     si.cb = sizeof si;

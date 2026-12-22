@@ -22,9 +22,6 @@ func main() {
 	mqttHost := flag.String("mqtt-host", "", "MQTT 地址（VEGLIA_MQTT_HOST）")
 	mqttPort := flag.Int("mqtt-port", 0, "MQTT 端口（VEGLIA_MQTT_PORT）")
 	clientID := flag.String("client-id", "", "MQTT client id（VEGLIA_MQTT_CLIENT_ID）")
-	noWebUI := flag.Bool("no-webui", false, "不自动打开浏览器（无头/服务端）")
-	flag.BoolVar(noWebUI, "no-gui", false, "同 --no-webui（兼容旧参数）")
-	forceGUI := flag.Bool("gui", false, "启动后自动打开浏览器（默认）")
 	flag.Parse()
 
 	cli := map[string]string{}
@@ -73,9 +70,6 @@ func main() {
 		errCh <- srv.ListenAndServe()
 	}()
 	log.Printf("[http] UI 与 API 已就绪: http://%s:%d/", cfg.HTTPHost, cfg.HTTPPort)
-	if guiEnabled(*noWebUI, *forceGUI) {
-		go waitAndOpen(cfg.HTTPHost, cfg.HTTPPort)
-	}
 
 	select {
 	case <-ctx.Done():

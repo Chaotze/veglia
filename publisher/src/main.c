@@ -1,4 +1,4 @@
-// main.c — 发布端入口：参数解析、事件循环线程、WebUI 自动打开
+// main.c — 发布端入口：参数解析、事件循环线程
 #include "app.h"
 #include "conf.h"
 #include <getopt.h>
@@ -80,67 +80,6 @@ static int exe_dir(char *out, size_t n) {
   return 0;
 }
 
-// 发布包中可执行文件旁边的 web/（源码/容器内仍以 cwd 的 web/ 为准）
-static int exe_relative_web(char *out, size_t n) {
-  char dir[1024], cand[1200], idx[1300];
-  if (exe_dir(dir, sizeof dir) != 0) return -1;
-  snprintf(cand, sizeof cand, "%s%cweb", dir,
-#ifdef _WIN32
-           '\\'
-#else
-           '/'
-#endif
-  );
-  snprintf(idx, sizeof idx, "%s%cindex.html", cand,
-#ifdef _WIN32
-           '\\'
-#else
-           '/'
-#endif
-  );
-  if (access(idx, R_OK) != 0) return -1;
-  snprintf(out, n, "%s", cand);
-  return 0;
-}
-
-// 源码布局：可执行文件在 publisher/build*/ 下，web 位于 ../../publisher/web（或 ../web）
-static int exe_relative_web2(char *out, size_t n) {
-  char dir[1024], cand[1200], idx[1300];
-  if (exe_dir(dir, sizeof dir) != 0) return -1;
-  const char *ups[] = {"../../publisher/web", "../web", "../../web"};
-  for (int i = 0; i < 3; i++) {
-    snprintf(cand, sizeof cand, "%s%c%s", dir,
-#ifdef _WIN32
-             '\\',
-#else
-             '/',
-#endif
-             ups[i]);
-    snprintf(idx, sizeof idx, "%s%cindex.html", cand,
-#ifdef _WIN32
-             '\\'
-#else
-             '/'
-#endif
-    );
-    if (access(idx, R_OK) == 0) {
-      // 解析 ".."：mongoose 的静态服务会拒绝含 ".." 的根路径
-      char resolved[2048];
-#ifdef _WIN32
-      if (_fullpath(resolved, cand, sizeof resolved)) {
-#else
-      if (realpath(cand, resolved)) {
-#endif
-        snprintf(out, n, "%s", resolved);
-      } else {
-        snprintf(out, n, "%s", cand);
-      }
-      return 0;
-    }
-  }
-  return -1;
-}
-
 static int find_sample_dir(const char *explicit_dir, char *out, size_t n) {
   const char *cands[6];
   int nc = 0;
@@ -189,9 +128,8 @@ static void usage(void) {
           "  --tick-ms N       采样周期（默认 1000）\n"
           "  --metrics CSV     启用的指标 id 列表（逗号分隔）\n"
           "  --seed N          生成器随机种子\n"
-          "  --root DIR        Web 静态目录（默认 web）\n"
+          "  --root DIR        Web 静态目录覆盖（默认使用内嵌资源）\n"
           "  --sample-dir DIR  样本数据目录（默认自动查找 examples/）\n"
-          "  --no-webui        不自动打开浏览器（Web 服务仍监听）\n"
           "  --no-autostart    启动后不自动开始发布\n"
           "配置优先级：命令行 > 环境变量 > publisher.ini > veglia.ini > 默认值\n",
           VEGLIA_VERSION);
@@ -199,17 +137,15 @@ static void usage(void) {
 
 int main(int argc, char **argv) {
   const char *port = NULL, *broker = NULL, *region = NULL, *device = NULL, *mode = NULL;
-  const char *metrics_csv = NULL, *root = "web", *sample_dir = NULL;
+  const char *metrics_csv = NULL, *root = NULL, *sample_dir = NULL;
   const char *tick_arg = NULL, *seed_arg = NULL;
-  int webui_mode = -1;  // -1 未指定；1 启用 WebUI；0 关闭
   bool autostart = true;
 
   static struct option longopts[] = {
       {"port", 1, NULL, 'p'},        {"broker", 1, NULL, 'b'},     {"region", 1, NULL, 'r'},
       {"device", 1, NULL, 'd'},      {"mode", 1, NULL, 'm'},       {"tick-ms", 1, NULL, 't'},
       {"metrics", 1, NULL, 'M'},     {"seed", 1, NULL, 's'},       {"root", 1, NULL, 'R'},
-      {"sample-dir", 1, NULL, 'S'},  {"gui", 0, NULL, 'g'},        {"no-webui", 0, NULL, 'G'},
-      {"no-gui", 0, NULL, 'G'},      {"no-autostart", 0, NULL, 'N'}, {"help", 0, NULL, 'h'}, {NULL, 0, NULL, 0}};
+      {"sample-dir", 1, NULL, 'S'},  {"no-autostart", 0, NULL, 'N'}, {"help", 0, NULL, 'h'}, {NULL, 0, NULL, 0}};
   int ch;
   while ((ch = getopt_long(argc, argv, "", longopts, NULL)) != -1) {
     switch (ch) {
@@ -223,8 +159,6 @@ int main(int argc, char **argv) {
       case 's': seed_arg = optarg; break;
       case 'R': root = optarg; break;
       case 'S': sample_dir = optarg; break;
-      case 'g': webui_mode = 1; break;
-      case 'G': webui_mode = 0; break;
       case 'N': autostart = false; break;
       default: usage();
         return ch == 'h' ? 0 : 2;
@@ -303,40 +237,6 @@ int main(int argc, char **argv) {
 
   if (metrics_csv && *metrics_csv) app_set_enabled_metrics(metrics_csv);
 
-  // WebUI 自动打开决策：--no-webui > --gui > VEGLIA_WEBUI > VEGLIA_GUI > 默认开启
-  bool webui;
-  if (webui_mode >= 0) {
-    webui = webui_mode == 1;
-  } else {
-    const char *e = getenv("VEGLIA_WEBUI");
-    if (!e || !*e) e = getenv("VEGLIA_GUI");
-    bool off = false;
-    if (e && *e) {
-      off = !strcmp(e, "0") || !strcasecmp(e, "false") || !strcasecmp(e, "no") || !strcasecmp(e, "off");
-    }
-    webui = !off;
-  }
-
-  // 未显式指定 --root 时：先看 cwd/web，再找可执行文件旁的 web/ 或源码布局的 ../web
-  static char web_fallback[1200];
-  if (!strcmp(root, "web")) {
-    char idx[1024];
-    snprintf(idx, sizeof idx, "web%cindex.html",
-#ifdef _WIN32
-             '\\'
-#else
-             '/'
-#endif
-    );
-    if (access(idx, R_OK) != 0) {
-      if (exe_relative_web(web_fallback, sizeof web_fallback) == 0) {
-        root = web_fallback;
-      } else if (exe_relative_web2(web_fallback, sizeof web_fallback) == 0) {
-        root = web_fallback;
-      }
-    }
-  }
-
   if (app_start_http(root, port) != 0) return 1;
 
   mqtt_connect(&s_mgr, &g_cfg.broker);
@@ -350,21 +250,6 @@ int main(int argc, char **argv) {
     if (err[0]) fprintf(stderr, "[publisher] %s\n", err);
   }
 
-  if (webui) {
-    char url[128];
-    snprintf(url, sizeof url, "http://127.0.0.1:%s/", port);
-#ifdef _WIN32
-    Sleep(400);
-    open_browser(url);
-#else
-    pid_t opener = fork();
-    if (opener == 0) {
-      usleep(400 * 1000);
-      open_browser(url);
-      _exit(0);
-    }
-#endif
-  }
   worker_loop(NULL);
 
   mqtt_shutdown();
