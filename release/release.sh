@@ -74,6 +74,18 @@ host_os() {
   esac
 }
 HOST_OS="$(host_os)"
+# Windows 上 Git Bash 可能是模拟进程（uname -m 返回 x86_64），以系统原生架构为准
+host_arch() {
+  if [ "$HOST_OS" = windows ]; then
+    local pa="${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-}}"
+    case "$pa" in
+      ARM64) echo aarch64; return ;;
+      AMD64) echo x86_64; return ;;
+    esac
+  fi
+  uname -m
+}
+HOST_ARCH="$(host_arch)"
 
 PYTHON=""
 for _py in python3 python; do have "$_py" && { PYTHON="$_py"; break; }; done
@@ -269,7 +281,7 @@ build_ana_backend() { # <plat> <arch> <outdir>
         warn "analyzer windows-${a}：需在 Windows runner 上冻结 Python，本机跳过"; return 1
       fi
       # PyInstaller 只能冻结宿主架构；交叉架构需要 arm64 原生 runner
-      local hostarch; hostarch="$(uname -m)"
+      local hostarch="$HOST_ARCH"
       if { [ "$a" = x86_64 ] && [ "$hostarch" != x86_64 ] && [ "$hostarch" != amd64 ]; } || \
          { [ "$a" = aarch64 ] && [ "$hostarch" != aarch64 ] && [ "$hostarch" != arm64 ]; }; then
         warn "analyzer windows-${a}：PyInstaller 无法从 ${hostarch} 交叉冻结，需原生 ${a} runner，跳过"; return 1
