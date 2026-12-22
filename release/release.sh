@@ -426,11 +426,11 @@ build_shell_windows() { # <arch x86_64|aarch64> <outfile> [<end>]
   local out_n; out_n="$(npath "$out")"
   build_winres "$a" "$out.res.o" "$e" || return 1
   zig c++ -target "$tgt" -std=c++17 -O2 -DWEBVIEW_STATIC -I"$(npath "$THIRD/webview/include")" \
-    -I"$(npath "$sdk/build/native/include")" -I"$(npath "$sdk/shim")" -c "$(npath "$THIRD/webview/src/webview.cc")" -o "$out_n.wv.o" || return 1
-  zig cc -target "$tgt" -O2 -I"$(npath "$THIRD/webview/include")" -c "$(npath "$DESK/shell.c")" -o "$out_n.sh.o" || return 1
+    -I"$(npath "$sdk/build/native/include")" -I"$(npath "$sdk/shim")" -c "$(npath "$THIRD/webview/src/webview.cc")" -o "$out_n.wv.o" 2>/dev/null || return 1
+  zig cc -target "$tgt" -O2 -I"$(npath "$THIRD/webview/include")" -c "$(npath "$DESK/shell.c")" -o "$out_n.sh.o" 2>/dev/null || return 1
   zig c++ -target "$tgt" -o "$out_n" "$out_n.sh.o" "$out_n.wv.o" "$out_n.res.o" \
     "$(npath "$sdk/build/native/$libarch/WebView2LoaderStatic.lib")" \
-    -lole32 -lshell32 -ladvapi32 -luser32 -lgdi32 -loleaut32 -luuid -lversion -lshlwapi -lws2_32 -static || return 1
+    -lole32 -lshell32 -ladvapi32 -luser32 -lgdi32 -loleaut32 -luuid -lversion -lshlwapi -lws2_32 -static 2>/dev/null || return 1
   rm -f "$out_n.wv.o" "$out_n.sh.o" "$out_n.res.o"
   return 0
 }
@@ -627,11 +627,12 @@ for e in "${SELECTED[@]}"; do
         linux)
           pkg_cli "$e" "$p" "$a" "$backend" && BUILT=$((BUILT+1))
           shell="$bstage/veglia-$e-gui"
-          if build_shell_linux "$a" "$shell" >"$blog" 2>&1 && pkg_linux_appimage "$e" "$a" "$backend" "$shell" >>"$blog" 2>&1; then
+          slog="$bstage/shell.log"
+          if build_shell_linux "$a" "$shell" >"$slog" 2>&1 && pkg_linux_appimage "$e" "$a" "$backend" "$shell" >>"$slog" 2>&1; then
             BUILT=$((BUILT+1))
           else
             warn "$e linux ${a}：GUI 壳或 AppImage 构建失败，跳过"
-            [ -s "$blog" ] && tail -15 "$blog" | sed 's/^/    | /'
+            [ -s "$slog" ] && tail -15 "$slog" | sed 's/^/    | /'
             SKIPLIST+=("$e-linux-$a-gui"); SKIPPED=$((SKIPPED+1))
           fi ;;
         windows)
