@@ -27,3 +27,11 @@ analyzer/data/
 .DS_Store
 .idea/
 .vscode/
+
+# ---- Generated web assets (scripts/sync-web.sh) ----
+/publisher/web/*
+!/publisher/web/index.html
+/analyzer/web/*
+!/analyzer/web/index.html
+/subscriber/web/*
+!/subscriber/web/index.html

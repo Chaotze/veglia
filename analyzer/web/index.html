@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon.png">
+<!-- <link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48"> -->
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<title>Veglia 分析端</title>
+<script src="theme-init.js"></script>
+<link rel="stylesheet" href="ui.css">
+<script src="echarts.min.js"></script>
+<script src="ui.js"></script>
+</head>
+<body>
+<header class="shell">
+  <a class="shell-brand" href="#" aria-label="Veglia">
+    <svg class="shell-logo" viewBox="2 85 580 189" role="img" aria-label="Veglia">
+      <defs>
+        <pattern id="vstripes" width="10" height="22" patternUnits="userSpaceOnUse"><rect width="10" height="11" fill="currentColor"/></pattern>
+        <clipPath id="capTop"><rect x="2" y="85" width="580" height="15"/></clipPath>
+        <clipPath id="capBot"><rect x="2" y="259" width="580" height="15"/></clipPath>
+      </defs>
+      <text x="0" y="230" font-family="'IBM Plex Serif',Georgia,serif" font-weight="700" font-size="200" letter-spacing="-3" fill="url(#vstripes)">Veglia</text>
+      <text x="0" y="230" font-family="'IBM Plex Serif',Georgia,serif" font-weight="700" font-size="200" letter-spacing="-3" fill="currentColor" clip-path="url(#capTop)">Veglia</text>
+      <text x="0" y="230" font-family="'IBM Plex Serif',Georgia,serif" font-weight="700" font-size="200" letter-spacing="-3" fill="currentColor" clip-path="url(#capBot)">Veglia</text>
+    </svg><span>MQTT5 分析端</span>
+  </a>
+  <nav class="shell-nav" aria-label="视图">
+    <button class="on" data-tab="overview">实时总览</button>
+    <button data-tab="detail">预测详情</button>
+    <button data-tab="anoms">异常事件</button>
+  </nav>
+  <div class="shell-spacer"></div>
+  <div class="shell-kpis">
+    <div class="sk"><i>序列</i><b id="kSeries">0</b></div>
+    <div class="sk"><i>消息速率</i><b><span id="kRate">0</span><u>msg/min</u></b></div>
+    <div class="sk"><i>已存储</i><b id="kStored">0</b></div>
+    <div class="sk"><i>运行</i><b id="kUptime">0s</b></div>
+  </div>
+  <div class="shell-status" id="connPill"><span class="sq"></span><span id="connText">连接中…</span></div>
+  <div class="shell-theme" id="themeSeg" role="group" aria-label="主题">
+    <button data-pref="auto" title="跟随系统" aria-label="跟随系统"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><circle cx="16" cy="16" r="11"/><path d="M16 5a11 11 0 0 1 0 22Z" fill="currentColor" stroke="none"/></svg></button>
+    <button data-pref="light" title="浅色" aria-label="浅色"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="16" cy="16" r="6"/><path d="M16 3v3M16 26v3M3 16h3M26 16h3M6.6 6.6l2.1 2.1M23.3 23.3l2.1 2.1M6.6 25.4l2.1-2.1M23.3 8.7l2.1-2.1"/></svg></button>
+    <button data-pref="dark" title="深色" aria-label="深色"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M27 17a11 11 0 1 1-12-14 9 9 0 0 0 12 14Z"/></svg></button>
+  </div>
+</header>
+
+<div class="workbench">
+  <aside class="panel">
+    <section class="psec">
+      <h3 class="eyebrow">服务健康</h3>
+      <div class="kv"><span>Broker</span><b id="hBroker">—</b></div>
+      <div class="kv"><span>MQTT 状态</span><b id="hConn">—</b></div>
+      <div class="kv"><span>存储点数</span><b id="hDb">0</b></div>
+      <div class="kv"><span>待冲刷</span><b id="hBuf">0</b></div>
+      <div class="kv"><span>版本</span><b id="hVer">—</b></div>
+    </section>
+    <section class="psec">
+      <h3 class="eyebrow">设备</h3>
+      <div id="devList"><div class="hintline plain">等待设备上报…</div></div>
+    </section>
+    <section class="psec psec-grow">
+      <h3 class="eyebrow">异常事件</h3>
+      <ul class="feed anom" id="events"></ul>
+    </section>
+  </aside>
+
+  <section class="stage">
+    <div class="stage-head">
+      <div>
+        <h1 id="stageTitle">实时总览</h1>
+        <div class="sub" id="stageSub">各序列的实时值与预测摘要，点击进入详情</div>
+      </div>
+    </div>
+    <div class="stage-body">
+      <div id="view-overview">
+        <div id="ovGrid" class="tiles"><div id="ovEmpty" class="empty"><b>等待遥测数据</b><span class="d">发布端开始发布后，此处将出现各指标的实时卡片与预测摘要</span></div></div>
+      </div>
+
+      <div id="view-detail" style="display:none">
+        <div id="detailEmpty" class="empty"><b>未选择序列</b><span class="d">在「实时总览」点击一张卡片查看预测详情</span></div>
+        <div id="detailBody" style="display:none">
+          <div class="detail-head">
+            <div><div class="ttl" id="dTitle">—</div><div class="path" id="dPath">—</div></div>
+            <span class="tag warn" id="dState">warming</span>
+            <button class="btn subtle small back" id="btnBack">返回总览</button>
+          </div>
+          <div class="bigcard">
+            <div id="bigChart"></div>
+            <div class="model-grid" id="modelGrid"></div>
+            <div class="hintline" id="dHint"></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="view-anoms" style="display:none">
+        <table class="dtable">
+          <thead><tr><th>时间</th><th>序列</th><th>类型</th><th>值</th><th>期望</th><th>z</th></tr></thead>
+          <tbody id="anomBody"><tr><td colspan="6" style="text-align:center;padding:30px;color:var(--text-3);font-family:var(--font)">暂无异常</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+const { $, esc, initTheme, chartColors, fmtUptime, fmtTs, fmtVal, fmtValFull, api, connectWS, TILE_X, loadHidden, saveHidden, renderHiddenNote, sparkOption } = VegliaUI;
+const S = { series: new Map(), current:null, big:null, timer:0, anomalies:[], devices:[], health:null, hidden: loadHidden('veglia-hidden-analyzer') };
+
+function repaint() {
+  if (S.current) { if (S.big) { S.big.dispose(); S.big = null; } refreshDetail(); }
+  for (const card of S.series.values()) { card.chart.dispose(); card.chart = echarts.init(card.el.querySelector('.spark'), null, { renderer:'canvas' }); card.chart.setOption(sparkOption()); card.chart.setOption({ series:[{data:card.data}] }); }
+}
+window.addEventListener('veglia-theme-change', repaint);
+
+function addEvent(a) {
+  S.anomalies.unshift(a); if (S.anomalies.length > 200) S.anomalies.pop();
+  const ul = $('events'); const li = document.createElement('li');
+  li.innerHTML = `<time>${fmtTs(a.ts||Date.now()/1000)}</time><span class="k k-${esc(a.kind||'info')}">${esc(a.kind||'info')}</span>
+    <span style="grid-column:2">${esc(a.series||'')} · ${fmtVal(a.value??0)}（期望 ${fmtVal(a.expected??0)}）</span>`;
+  ul.prepend(li); while (ul.children.length > 30) ul.lastChild.remove();
+  renderAnomTable();
+}
+function renderAnomTable() {
+  const tb = $('anomBody');
+  if (!S.anomalies.length) { tb.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:30px;color:var(--text-3);font-family:var(--font)">暂无异常</td></tr>'; return; }
+  tb.innerHTML = S.anomalies.slice(0, 100).map(a => `<tr><td>${new Date((a.ts||0)*1000).toLocaleTimeString()}</td><td>${esc(a.series||'')}</td>
+    <td><span class="badge ${esc(a.kind)}">${esc(a.kind)}</span></td><td>${fmtValFull(a.value??0)}</td><td>${fmtValFull(a.expected??0)}</td><td>${a.z ?? '—'}</td></tr>`).join('');
+}
+
+// ---------- 视图 ----------
+function switchView(tab) {
+  for (const b of document.querySelectorAll('.shell-nav button')) b.classList.toggle('on', b.dataset.tab === tab);
+  $('view-overview').style.display = tab === 'overview' ? '' : 'none';
+  $('view-detail').style.display = tab === 'detail' ? '' : 'none';
+  $('view-anoms').style.display = tab === 'anoms' ? '' : 'none';
+  const titles = { overview:['实时总览','各序列的实时值与预测摘要，点击进入详情'], detail:['预测详情','历史、模型拟合与未来预测'], anoms:['异常事件','自适应模型检测到的异常事件'] };
+  $('stageTitle').textContent = titles[tab][0]; $('stageSub').textContent = titles[tab][1];
+}
+for (const b of document.querySelectorAll('.shell-nav button')) b.addEventListener('click', () => switchView(b.dataset.tab));
+
+// ---------- 卡片 ----------
+function cardInfo(series) { return S.series.get(series); }
+function makeTile(st) {
+  const el = document.createElement('div'); el.className = 'tile clickable';
+  const parts = st.series.split('/');
+  el.innerHTML = `<div class="tile-head"><div class="tile-name"><b>${esc(st.label || parts[2])}</b><span class="id">${esc(st.series)}</span></div>
+      ${TILE_X}<div class="tile-head-actions"><span class="tag ${st.state==='ok'?'ok':'warn'}">${st.state==='ok'?'已建模':'采集中'}</span></div></div>
+    <div><span class="tile-val">—</span><span class="tile-unit">${esc(st.unit||'')}</span></div><div class="spark"></div>
+    <div class="model-line">R² — · σ —</div>`;
+  $('ovGrid').appendChild(el);
+  const chart = echarts.init(el.querySelector('.spark'), null, { renderer:'canvas' });
+  chart.setOption(sparkOption());
+  const card = { el, chart, val:el.querySelector('.tile-val'), tag:el.querySelector('.tag'), modelEl:el.querySelector('.model-line'),
+    data:[], unit:st.unit||'', label:st.label||parts[2], series:st.series };
+  el.querySelector('.tile-x').addEventListener('click', e => { e.stopPropagation(); hideTile(st.series); });
+  el.addEventListener('click', () => { if (!S.hidden.has(st.series)) openDetail(st.series); });
+  if (S.hidden.has(st.series)) el.style.display = 'none';
+  return card;
+}
+function persistHidden(){ saveHidden('veglia-hidden-analyzer', S.hidden); }
+function hideTile(series){ S.hidden.add(series); persistHidden(); const c=S.series.get(series); if(c) c.el.style.display='none'; refreshHiddenNote(); }
+function restoreTile(series){ S.hidden.delete(series); persistHidden(); const c=S.series.get(series); if(c) c.el.style.display=''; refreshHiddenNote(); }
+function refreshHiddenNote(){
+  renderHiddenNote({ gridId:'ovGrid', hidden:S.hidden, cards:S.series, noun:'序列', label:x => x.split('/').pop(), onRestore:restoreTile });
+}
+function ensureCard(st) {
+  let card = cardInfo(st.series);
+  if (!card) { card = makeTile(st); S.series.set(st.series, card); const e=$('ovEmpty'); if(e) e.style.display = 'none'; }
+  return card;
+}
+function applySeriesMeta(list) {
+  for (const st of list) {
+    const card = ensureCard(st);
+    card.tag.textContent = st.state === 'ok' ? '已建模' : '采集中';
+    card.tag.className = `tag ${st.state==='ok'?'ok':'warn'}`;
+    if (st.model) card.modelEl.innerHTML = `R² <b>${(st.model.r2??0).toFixed(3)}</b> · σ <b>${fmtVal(st.model.sigma??0)}</b> · ${st.model.periods?.length ? '周期 <b>'+fmtVal(st.model.periods[0].period,1)+'s</b>' : '无显著周期'}`;
+  }
+  $('kSeries').textContent = S.series.size;
+  refreshHiddenNote();
+}
+function pushPoints(batch) {
+  for (const [series, pts] of Object.entries(batch)) {
+    const card = S.series.get(series); if (!card || !pts.length) continue;
+    for (const [t, v] of pts) card.data.push([t*1000, v]);
+    if (card.data.length > 600) card.data.splice(0, card.data.length - 600);
+    const v = pts[pts.length-1][1];
+    card.val.textContent = fmtVal(v); card.val.classList.add('flash'); setTimeout(()=>card.val.classList.remove('flash'), 300);
+  }
+  scheduleFlush();
+}
+const scheduleFlush = VegliaUI.chartFlusher(S.series);
+
+// ---------- 详情 ----------
+function openDetail(series) {
+  S.current = series; switchView('detail');
+  $('detailEmpty').style.display = 'none'; $('detailBody').style.display = 'block';
+  const parts = series.split('/');
+  $('dPath').textContent = series;
+  $('dTitle').textContent = cardInfo(series)?.label || parts[2];
+  if (!S.big) S.big = echarts.init($('bigChart'), null, { renderer:'canvas' });
+  refreshDetail();
+  clearInterval(S.timer); S.timer = setInterval(refreshDetail, 3000);
+}
+function refreshDetail() {
+  const series = S.current; if (!series) return;
+  const st = cardInfo(series);
+  api(`/api/series/${encodeURIComponent(series)}/history?limit=2000`)
+    .then(async h => {
+      const m = await api(`/api/series/${encodeURIComponent(series)}/model`).catch(() => null);
+      if (!S.big) S.big = echarts.init($('bigChart'), null, { renderer:'canvas' });
+      renderBig(h, m, st); if (m) renderModelGrid(m, st);
+    }).catch(() => {});
+}
+function renderBig(h, m, st) {
+  const C = chartColors();
+  const unit = st?.unit || h.unit || '';
+  const hist = h.points.map(([t, v]) => [t*1000, v]);
+  const seriesDefs = [
+    { name:'历史', type:'line', data:hist, showSymbol:false, smooth:0.2, z:3,
+      lineStyle:{width:1.5, color:C.history},
+      areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:C.area},{offset:1,color:'rgba(0,0,0,0)'}])} },
+  ];
+  if (m && m.state === 'ok' && m.fitted_tail && m.fitted_tail.y?.length) {
+    const tail = m.fitted_tail;
+    seriesDefs.push({ name:'模型拟合', type:'line', data:tail.y.map((v,i)=>[(tail.t0+i*tail.dt)*1000, v]), showSymbol:false, smooth:0.2, z:4,
+      lineStyle:{width:1.5, color:C.violet, type:'dashed'} });
+  }
+  if (m && m.forecast) {
+    const f = m.forecast, t0 = f.t0*1000, dt = f.dt*1000;
+    const mu = f.y.map((v,i)=>[t0+i*dt, v]);
+    const lo = f.lo.map((v,i)=>[t0+i*dt, v]);
+    const hi = f.hi.map((v,i)=>[t0+i*dt, v]);
+    seriesDefs.push(
+      { name:'预测下界', type:'line', data:lo, stack:'band', symbol:'none', silent:true, z:1, lineStyle:{opacity:0}, areaStyle:{opacity:0} },
+      { name:'95% 置信带', type:'line', data:hi.map((p,i)=>[p[0], p[1]-lo[i][1]]), stack:'band', symbol:'none', silent:true, z:1, lineStyle:{opacity:0}, areaStyle:{color:C.band} },
+      { name:'预测', type:'line', data:mu, showSymbol:false, smooth:0.2, z:5, lineStyle:{width:2, color:C.accent} },
+    );
+  }
+  S.big.setOption({
+    animation:false, grid:{left:56, right:20, top:32, bottom:44},
+    legend:{ show:true, top:0, right:6, itemWidth:16, itemHeight:2, itemGap:16, textStyle:{color:C.text3, fontSize:12, fontFamily:'IBM Plex Sans'}, data:['历史','模型拟合','预测','95% 置信带'] },
+    tooltip:{ trigger:'axis', backgroundColor:C.tipBg, borderColor:C.tipBorder, borderWidth:1, textStyle:{color:C.tipText,fontSize:12},
+      extraCssText:'border-radius:0', axisPointer:{type:'line', lineStyle:{color:C.handle}},
+      formatter: ps => ps.filter(p => p.seriesName !== '预测下界' && p.seriesName !== '95% 置信带')
+        .map(p => `${new Date(p.value[0]).toLocaleTimeString()} · <b>${p.seriesName}</b> ${fmtValFull(p.value[1])} ${esc(unit)}`).join('<br/>') },
+    xAxis:{ type:'time', axisLine:{lineStyle:{color:C.grid}}, axisTick:{show:false}, axisLabel:{color:C.text3, fontSize:11, hideOverlap:true}, splitLine:{show:false} },
+    yAxis:{ type:'value', scale:true, axisLine:{show:false}, axisTick:{show:false}, axisLabel:{color:C.text3, fontSize:11, formatter: v => fmtVal(v, 1)}, splitLine:{lineStyle:{color:C.grid}} },
+    dataZoom:[{type:'inside'}, {type:'slider', height:16, bottom:8, borderColor:C.grid, textStyle:{color:C.text3, fontSize:11},
+      handleStyle:{color:C.handle}, moveHandleStyle:{color:C.handle},
+      dataBackground:{lineStyle:{color:C.grid}, areaStyle:{color:C.grid}}, selectedDataBackground:{lineStyle:{color:C.accent}, areaStyle:{color:C.band}}}],
+    series: seriesDefs,
+  });
+  window.addEventListener('resize', () => S.big && S.big.resize());
+}
+function renderModelGrid(m, st) {
+  $('dState').textContent = m.state === 'ok' ? '已建模 · ok' : '采集中 · warming';
+  $('dState').className = `tag ${m.state==='ok'?'ok':'warn'}`;
+  const periods = (m.periods||[]).map(p => `${fmtVal(p.period, p.period < 100 ? 2 : 1)}s ×${p.harmonics}`).join(' + ') || '—';
+  const cells = [
+    ['采样点', m.n, ''], ['采样间隔', fmtVal(m.dt, 2), 's'], ['主周期', periods, ''], ['趋势', fmtVal(m.trend_per_hour, 3), '/h'],
+    ['R²', fmtVal(m.r2, 4), ''], ['残差 σ', fmtVal(m.sigma, 4), ''], ['AR(1) φ', fmtVal(m.phi, 3), ''], ['预测时域', fmtVal((m.horizon_s||0)/60, 1), 'min'], ['近 1h 异常', m.anomalies_last_hour ?? 0, ''],
+  ];
+  $('modelGrid').innerHTML = cells.map(([k, v, u]) => `<div class="mcell"><div class="mk">${k}</div><div class="mv">${v} ${u?`<small>${u}</small>`:''}</div></div>`).join('');
+  $('dHint').textContent = m.warn || (m.state === 'ok'
+    ? '实线为历史观测，紫色虚线为模型拟合（fitted tail），蓝色粗线与未来预测均值与 95% 置信带；可拖拽缩放查看细节。'
+    : '样本不足（< 40 点），以最近值 + 观测标准差给出基线预测，累积后自动进入自适应建模。');
+}
+
+// ---------- 设备 / 健康 ----------
+function renderDevices() {
+  const box = $('devList');
+  if (!S.devices.length) { box.innerHTML = '<div class="hintline plain">等待设备上报…</div>'; return; }
+  box.innerHTML = S.devices.map(d => {
+    const age = d.last_seen_age_s ?? 999; const on = d.online !== false && age < 60;
+    return `<div class="dev ${on?'on':''}"><span class="d-sq"></span>
+      <div><div class="d-name">${esc(d.device||d.key)}</div><div class="d-sub">${esc(d.region||'')} · ${esc(d.mode||'')} · ${d.metrics??'—'} 指标</div></div>
+      <div class="d-meta">${on ? '在线' : '离线'}<br>${fmtVal(age,0)}s 前</div></div>`;
+  }).join('');
+}
+function renderHealth() {
+  const h = S.health; if (!h) return;
+  $('hBroker').textContent = h.broker || '—';
+  $('hConn').textContent = h.connected ? '已连接' : '重连中…';
+  $('hConn').className = h.connected ? 'good' : 'bad';
+  $('hDb').textContent = (h.store?.db_points ?? 0).toLocaleString();
+  $('hBuf').textContent = (h.store?.buffered ?? 0).toLocaleString();
+  $('hVer').textContent = h.version ? ('v' + h.version) : '—';
+  $('kRate').textContent = (h.ingest_per_min ?? 0).toLocaleString();
+  $('kStored').textContent = (h.store?.db_points ?? 0).toLocaleString();
+  $('kUptime').textContent = fmtUptime(h.uptime_s || 0);
+  const pill = $('connPill'); pill.classList.toggle('ok', h.connected); pill.classList.toggle('err', !h.connected);
+  $('connText').textContent = h.connected ? 'MQTT 已连接' : 'MQTT 重连中…';
+}
+
+// ---------- WS ----------
+connectWS(m => {
+  if (m.type === 'hello') { S.health = m.health; renderHealth(); applySeriesMeta(m.series||[]); renderDevices(); }
+  else if (m.type === 'sample') pushPoints(m.points||{});
+  else if (m.type === 'anomaly') addEvent(m.anomaly);
+  else if (m.type === 'devices') { S.devices = m.devices||[]; renderDevices(); }
+});
+
+// ---------- 启动 ----------
+initTheme();
+(async () => {
+  try {
+    const h = await api('/api/health'); S.health = h; renderHealth();
+    const s = await api('/api/series'); applySeriesMeta(s.series||[]); renderDevices();
+    const a = await api('/api/anomalies'); (a.anomalies||[]).reverse().forEach(addEvent);
+  } catch (e) { $('ovEmpty').innerHTML = `<b>无法连接分析端 API</b>${esc(e.message)}`; }
+})();
+$('btnBack').addEventListener('click', () => { clearInterval(S.timer); S.current = null; switchView('overview'); });
+})();
+</script>
+</body>
+</html>
