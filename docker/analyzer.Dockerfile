@@ -11,8 +11,10 @@ COPY analyzer/pyproject.toml analyzer/uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-install-project --no-dev
 COPY analyzer/analyzer/ analyzer/
 COPY analyzer/README.md ./
-# Web 资源由 scripts/sync-web.sh 生成，源码布局位于包根 /app/web（api.py 读 parents[1]/web）
-COPY analyzer/web/ web/
+# Web 资源由 shared/ 与各端 index.html 在构建期组装（源码布局位于包根 /app/web，api.py 读 parents[1]/web）
+COPY shared/assets/web/ web/
+COPY shared/web/ web/
+COPY analyzer/web/index.html web/index.html
 RUN chmod -R a+rX /app/analyzer /app/web /app/README.md /app/pyproject.toml /shared/VERSION
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev
 RUN useradd -r -u 1000 veglia && mkdir -p /data && chown -R veglia /data

@@ -13,7 +13,9 @@ FROM alpine:3.21
 RUN adduser -D -u 1000 veglia && mkdir -p /app/web && chown -R veglia /app
 WORKDIR /app
 COPY --from=build /out/subscriber .
-COPY subscriber/web/ web/
+COPY shared/assets/web/ web/
+COPY shared/web/ web/
+COPY subscriber/web/index.html web/index.html
 RUN chmod -R a+rX /app/web
 USER veglia
 ENV VEGLIA_MQTT_URL=mqtt://mosquitto:1883 VEGLIA_HTTP_PORT=3883

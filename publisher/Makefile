@@ -13,7 +13,7 @@ CFLAGS  := -O2 -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Wno-unused-parameter $(AR
 SRCS    := $(wildcard src/*.c)
 OBJS    := $(patsubst src/%.c,$(BUILD)/%.o,$(SRCS)) $(BUILD)/mongoose.o
 
-.PHONY: all run clean docker
+.PHONY: all run clean
 
 all: $(BUILD)/publisher
 
@@ -31,8 +31,6 @@ $(BUILD)/publisher: $(OBJS)
 
 run: all
 	$(BUILD)/publisher --root web --sample-dir ../examples
-
-docker: all
 
 clean:
 	rm -rf $(BUILD)

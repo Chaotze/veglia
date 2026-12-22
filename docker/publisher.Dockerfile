@@ -15,8 +15,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && useradd -r -u 1000 veglia && mkdir -p /app/web /data && chown -R veglia /data
 WORKDIR /app
 COPY --from=build /publisher-bin ./publisher
-# Web 资源由 scripts/sync-web.sh 生成（shared/assets/web + shared/web + publisher/web/index.html）
-COPY publisher/web/ web/
+# Web 资源由 shared/ 与各端 index.html 在构建期组装
+COPY shared/assets/web/ web/
+COPY shared/web/ web/
+COPY publisher/web/index.html web/index.html
 RUN chmod -R a+rX /app/web
 COPY examples/ examples/
 USER veglia
