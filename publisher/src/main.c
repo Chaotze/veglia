@@ -52,6 +52,51 @@ static long resolve_int(const char *cli, const char *env_name, const char *secti
   return s && *s ? atol(s) : def;
 }
 
+// 发布包中可执行文件旁边的 web/（源码/容器内仍以 cwd 的 web/ 为准）
+static int exe_relative_web(char *out, size_t n) {
+  char self[1024];
+  self[0] = 0;
+#ifdef _WIN32
+  if (GetModuleFileNameA(NULL, self, (DWORD) sizeof self) == 0) return -1;
+#elif defined(__APPLE__)
+  {
+    extern int _NSGetExecutablePath(char *, unsigned *);
+    unsigned sz = (unsigned) sizeof self;
+    if (_NSGetExecutablePath(self, &sz) != 0) return -1;
+  }
+#else
+  {
+    ssize_t k = readlink("/proc/self/exe", self, sizeof self - 1);
+    if (k <= 0) return -1;
+    self[k] = 0;
+  }
+#endif
+  char *slash = strrchr(self, '/');
+  char *bslash = strrchr(self, '\\');
+  if (!slash || (bslash && bslash > slash)) slash = bslash;
+  if (!slash) return -1;
+  *slash = 0;
+  char cand[1200];
+  snprintf(cand, sizeof cand, "%s%cweb", self,
+#ifdef _WIN32
+           '\\'
+#else
+           '/'
+#endif
+  );
+  char idx[1300];
+  snprintf(idx, sizeof idx, "%s%cindex.html", cand,
+#ifdef _WIN32
+           '\\'
+#else
+           '/'
+#endif
+  );
+  if (access(idx, R_OK) != 0) return -1;
+  snprintf(out, n, "%s", cand);
+  return 0;
+}
+
 static int find_sample_dir(const char *explicit_dir, char *out, size_t n) {
   const char *cands[6];
   int nc = 0;
@@ -214,6 +259,22 @@ int main(int argc, char **argv) {
       off = !strcmp(e, "0") || !strcasecmp(e, "false") || !strcasecmp(e, "no") || !strcasecmp(e, "off");
     }
     webui = !off;
+  }
+
+  // 未显式指定 --root 时：先看 cwd/web，再找可执行文件旁的 web/
+  static char web_fallback[1200];
+  if (!strcmp(root, "web")) {
+    char idx[1024];
+    snprintf(idx, sizeof idx, "web%cindex.html",
+#ifdef _WIN32
+             '\\'
+#else
+             '/'
+#endif
+    );
+    if (access(idx, R_OK) != 0 && exe_relative_web(web_fallback, sizeof web_fallback) == 0) {
+      root = web_fallback;
+    }
   }
 
   if (app_start_http(root, port) != 0) return 1;

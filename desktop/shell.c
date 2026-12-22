@@ -528,8 +528,11 @@ static void prepare_runtime_dir(void) {
     if (stat(res, &st) == 0 && S_ISDIR(st.st_mode)) rt = res;
   }
 #endif
+#if defined(__APPLE__) || defined(_WIN32)
   if (!rt || !*rt) rt = g_exe_dir;
-  if (chdir(rt) != 0) { /* 保持原工作目录 */ }
+#endif
+  /* Linux：未指定运行目录时沿用启动 cwd（AppImage 的 AppRun 已切到资源目录） */
+  if (rt && *rt && chdir(rt) != 0) { /* 保持原工作目录 */ }
 }
 
 #ifdef _WIN32
@@ -549,6 +552,7 @@ int main(int argc, char **argv) {
   int width = 1280, height = 860;
   int no_webui = 0;
   int force_gui = 0;
+  int url_set = (url_env && *url_env);
 
   char *passthru[64];
   int npass = 0;
@@ -556,7 +560,10 @@ int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--")) { dashdash = i + 1; break; }
     if (!strcmp(argv[i], "--backend") && i + 1 < argc) backend = argv[++i];
-    else if (!strcmp(argv[i], "--url") && i + 1 < argc) snprintf(g_url, sizeof g_url, "%s", argv[++i]);
+    else if (!strcmp(argv[i], "--url") && i + 1 < argc) {
+      snprintf(g_url, sizeof g_url, "%s", argv[++i]);
+      url_set = 1;
+    }
     else if (!strcmp(argv[i], "--title") && i + 1 < argc) title = argv[++i];
     else if (!strcmp(argv[i], "--width") && i + 1 < argc) width = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--height") && i + 1 < argc) height = atoi(argv[++i]);
@@ -681,8 +688,20 @@ int main(int argc, char **argv) {
   }
   snprintf(g_backend, sizeof g_backend, "%s", backend);
   detect_end(g_backend);
-  if (!url_env || !*url_env) {
-    snprintf(g_url, sizeof g_url, "http://127.0.0.1:%d/", default_port(g_end));
+  if (!strcmp(title, "Veglia")) {
+    if (!strcmp(g_end, "publisher")) title = "Veglia · 发布端";
+    else if (!strcmp(g_end, "analyzer")) title = "Veglia · 分析端";
+    else if (!strcmp(g_end, "subscriber")) title = "Veglia · 订阅端";
+  }
+  if (!url_set) {
+    int port = default_port(g_end);
+    const char *ep = getenv("VEGLIA_HTTP_PORT");
+    if (!ep || !*ep) ep = getenv("HTTP_PORT");
+    for (int i = 0; i + 1 < npass; i++) {
+      if (!strcmp(passthru[i], "--port")) ep = passthru[i + 1];
+    }
+    if (ep && atoi(ep) > 0) port = atoi(ep);
+    snprintf(g_url, sizeof g_url, "http://127.0.0.1:%d/", port);
   }
 
   prepare_runtime_dir();

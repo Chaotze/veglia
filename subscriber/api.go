@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -116,14 +117,23 @@ func ServeAPI(c *Config, hub *Hub) *http.Server {
 		}
 	})
 
-	// 静态 UI
-	fs := http.FileServer(http.Dir("web"))
+	// 静态 UI：cwd/web 优先，否则使用可执行文件旁的 web/
+	webRoot := "web"
+	if _, err := os.Stat("web/index.html"); err != nil {
+		if exe, err := os.Executable(); err == nil {
+			cand := filepath.Join(filepath.Dir(exe), "web")
+			if _, err := os.Stat(filepath.Join(cand, "index.html")); err == nil {
+				webRoot = cand
+			}
+		}
+	}
+	fs := http.FileServer(http.Dir(webRoot))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			fs.ServeHTTP(w, r)
 			return
 		}
-		b, err := readFile("web/index.html")
+		b, err := readFile(filepath.Join(webRoot, "index.html"))
 		if err != nil {
 			http.Error(w, "web/index.html 缺失", http.StatusInternalServerError)
 			return
