@@ -144,10 +144,10 @@ static void cleanup_temp(void) {
     Sleep(120);
   }
   if (GetFileAttributesA(g_temp) != INVALID_FILE_ATTRIBUTES) {
-    /* WebView2 子进程可能尚未释放句柄：交给隐藏的 cmd 延迟清理 */
+    /* WebView2 子进程可能尚未释放句柄：交给隐藏的 cmd 延迟清理（ping 作延时，不依赖控制台） */
     char cmd[1500];
     snprintf(cmd, sizeof cmd,
-             "cmd.exe /c timeout /t 2 /nobreak >nul & rmdir /s /q \"%s\"", g_temp);
+             "cmd.exe /c ping -n 3 127.0.0.1 >nul & rmdir /s /q \"%s\"", g_temp);
     STARTUPINFOA si;
     ZeroMemory(&si, sizeof si);
     si.cb = sizeof si;
@@ -643,12 +643,18 @@ int main(int argc, char **argv) {
   }
 #ifdef _WIN32
   {
-    char wv[1300], tp[1300];
+    char wv[1300], tp[1300], p[1300];
     join_path(wv, sizeof wv, g_temp, "webkit");
     join_path(tp, sizeof tp, g_temp, "tmp");
     _putenv_s("VEGLIA_WEBVIEW_DATA_DIR", wv);
     _putenv_s("TMP", tp);
     _putenv_s("TEMP", tp);
+#define SETWIN(k, sub) do { join_path(p, sizeof p, g_temp, sub); _putenv_s(k, p); } while (0)
+    SETWIN("LOCALAPPDATA", "data");
+    SETWIN("APPDATA", "config");
+    SETWIN("USERPROFILE", "home");
+    SETWIN("HOME", "home");
+#undef SETWIN
   }
 #else
   redirect_user_dirs();
