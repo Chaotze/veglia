@@ -141,9 +141,9 @@ docker run -d -p 1883:1883 \
   -v $PWD/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf eclipse-mosquitto:2
 
 # 发布端
+bash scripts/sync-web.sh     # 首次从源码构建前同步 shared/ 公共 Web 资源
 make -C publisher            # 后端，默认启动 Web UI（自动打开浏览器）
 ./publisher/build/publisher  # --no-webui 关闭自动打开；--gui 强制打开
-bash scripts/sync-web.sh     # 首次从源码构建前同步 shared/ 公共 Web 资源
 
 # 分析端
 cd analyzer && uv sync --all-groups && uv run pytest -q
