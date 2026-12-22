@@ -52,8 +52,12 @@ def _load_ini(paths: list[Path]) -> dict[str, dict[str, str]]:
 
 
 def _env(name: str) -> str | None:
-    v = os.environ.get(name)
-    return v if v not in (None, "") else None
+    """读取环境变量：优先 VEGLIA_<NAME>，兼容旧的无前缀写法。"""
+    for key in (f"VEGLIA_{name}", name):
+        v = os.environ.get(key)
+        if v not in (None, ""):
+            return v
+    return None
 
 
 @dataclass
@@ -100,7 +104,7 @@ def load_config(cli: dict[str, Any] | None = None) -> Config:
     cfg = Config()
 
     shared = _find_file("VEGLIA_CONFIG", SHARED_CANDIDATES)
-    own = _find_file("ANALYZER_CONFIG", OWN_CANDIDATES)
+    own = _find_file("VEGLIA_ANALYZER_CONFIG", OWN_CANDIDATES) or _find_file("ANALYZER_CONFIG", OWN_CANDIDATES)
     ini: dict[str, dict[str, str]] = {}
     if shared:
         ini = _load_ini([shared])

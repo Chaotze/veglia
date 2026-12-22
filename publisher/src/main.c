@@ -26,11 +26,21 @@ static void on_signal(int sig) {
   g_stop = 1;
 }
 
+// 环境变量统一 VEGLIA_ 前缀，兼容旧的无前缀写法
+static const char *env_compat(const char *name) {
+  char key[64];
+  snprintf(key, sizeof key, "VEGLIA_%s", name);
+  const char *e = getenv(key);
+  if (e && *e) return e;
+  e = getenv(name);
+  return (e && *e) ? e : NULL;
+}
+
 // 分层解析：CLI（显式给出）> 环境变量 > INI > 默认值
 static const char *resolve_str(const char *cli, const char *env_name, const char *section, const char *key,
                                const char *def) {
   if (cli && *cli) return cli;
-  const char *e = getenv(env_name);
+  const char *e = env_compat(env_name);
   if (e && *e) return e;
   const char *v = conf_get(section, key);
   if (v && *v) return v;
@@ -48,7 +58,7 @@ static int find_sample_dir(const char *explicit_dir, char *out, size_t n) {
   if (explicit_dir && *explicit_dir) {
     cands[nc++] = explicit_dir;
   } else {
-    const char *e = getenv("SAMPLE_DIR");
+    const char *e = env_compat("SAMPLE_DIR");
     if (e && *e) cands[nc++] = e;
     cands[nc++] = "examples";
     cands[nc++] = "../examples";
@@ -70,11 +80,11 @@ static void usage(void) {
   fprintf(stderr,
           "Veglia 发布端（MQTT 5）v%s\n"
           "用法: publisher [选项]\n"
-          "  --port N          HTTP/WS 端口（默认 3881，或 HTTP_PORT）\n"
-          "  --broker URL      MQTT 地址（默认 mqtt://127.0.0.1:1883，或 MQTT_URL）\n"
-          "  --region R        区域（默认 campus-a，或 REGION）\n"
-          "  --device D        设备（默认 pub-01，或 DEVICE）\n"
-          "  --mode M          启动模式 generate|sample|idle（默认 generate，或 PUB_MODE）\n"
+          "  --port N          HTTP/WS 端口（默认 3881，或 VEGLIA_HTTP_PORT）\n"
+          "  --broker URL      MQTT 地址（默认 mqtt://127.0.0.1:1883，或 VEGLIA_MQTT_URL）\n"
+          "  --region R        区域（默认 campus-a，或 VEGLIA_REGION）\n"
+          "  --device D        设备（默认 pub-01，或 VEGLIA_DEVICE）\n"
+          "  --mode M          启动模式 generate|sample|idle（默认 generate，或 VEGLIA_PUB_MODE）\n"
           "  --tick-ms N       采样周期（默认 1000）\n"
           "  --metrics CSV     启用的指标 id 列表（逗号分隔）\n"
           "  --seed N          生成器随机种子\n"

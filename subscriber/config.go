@@ -51,9 +51,17 @@ func loadIni(paths []string) iniFile {
 	return out
 }
 
-// findConfig: $ENV_VAR → 本地路径候选
+// envCompat: 优先 VEGLIA_<NAME>，兼容旧的无前缀写法
+func envCompat(name string) string {
+	if v := os.Getenv("VEGLIA_" + name); v != "" {
+		return v
+	}
+	return os.Getenv(name)
+}
+
+// findConfig: $VEGLIA_<ENV_VAR> → 旧 $ENV_VAR → 本地路径候选
 func findConfig(envVar string, candidates ...string) string {
-	if p := os.Getenv(envVar); p != "" {
+	if p := envCompat(envVar); p != "" {
 		if _, err := os.Stat(p); err == nil {
 			return p
 		}
@@ -163,7 +171,7 @@ func LoadConfig(cli map[string]string) *Config {
 		}
 	}
 	// 环境变量
-	if u := os.Getenv("MQTT_URL"); u != "" {
+	if u := envCompat("MQTT_URL"); u != "" {
 		if host, port, ok := parseURL(u); ok {
 			c.set("mqtt_host", host, "env")
 			c.set("mqtt_port", strconv.Itoa(port), "env")
@@ -173,7 +181,7 @@ func LoadConfig(cli map[string]string) *Config {
 		{"MQTT_HOST", "mqtt_host"}, {"MQTT_PORT", "mqtt_port"}, {"HTTP_HOST", "http_host"},
 		{"HTTP_PORT", "http_port"}, {"MQTT_CLIENT_ID", "client_id"}, {"VEGLIA_LOG_RING", "log_ring_n"},
 	} {
-		if v := os.Getenv(m[0]); v != "" {
+		if v := envCompat(m[0]); v != "" {
 			c.set(m[1], v, "env")
 		}
 	}

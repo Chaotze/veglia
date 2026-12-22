@@ -114,7 +114,8 @@ int conf_discover(char *shared, size_t n_shared, char *own, size_t n_own) {
         break;
       }
   }
-  e = getenv("PUBLISHER_CONFIG");
+  e = getenv("VEGLIA_PUBLISHER_CONFIG");
+  if (!e || !*e) e = getenv("PUBLISHER_CONFIG");
   if (e && *e && file_exists(e)) {
     snprintf(own, n_own, "%s", e);
     found |= 2;
