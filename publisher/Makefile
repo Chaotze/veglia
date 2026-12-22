@@ -2,7 +2,6 @@
 # 用法：
 #   make            构建 build/publisher
 #   make run        运行（默认启用 WebUI，自动打开浏览器）
-UNAME_S := $(shell uname -s)
 CC      ?= cc
 BUILD   ?= build
 ARCH    ?=

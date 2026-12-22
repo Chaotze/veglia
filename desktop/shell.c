@@ -718,9 +718,6 @@ int main(int argc, char **argv) {
   }
 
   prepare_runtime_dir();
-#ifndef _WIN32
-  redirect_user_dirs();
-#endif
 
 #ifdef _WIN32
   /* 控制台形态：直接运行后端（透传参数；--no-webui 时补上 --no-webui），结束后清理临时目录 */

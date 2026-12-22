@@ -143,11 +143,11 @@ func (c *Config) set(key, val, src string) {
 func LoadConfig(cli map[string]string) *Config {
 	c := DefaultConfig()
 	var files []string
-	if p := findConfig("VEGLIA_CONFIG", "veglia.ini", filepath.Join("config", "veglia.ini"), "../veglia.ini",
+	if p := findConfig("CONFIG", "veglia.ini", filepath.Join("config", "veglia.ini"), "../veglia.ini",
 		filepath.Join("..", "config", "veglia.ini"), "/etc/veglia/veglia.ini"); p != "" {
 		files = append(files, p)
 	}
-	if p := findConfig("VEGLIA_SUBSCRIBER_CONFIG", "subscriber.ini", filepath.Join("config", "subscriber.ini"),
+	if p := findConfig("SUBSCRIBER_CONFIG", "subscriber.ini", filepath.Join("config", "subscriber.ini"),
 		filepath.Join("..", "config", "subscriber.ini")); p != "" {
 		files = append(files, p)
 	}
