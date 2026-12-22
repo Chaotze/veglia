@@ -1,0 +1,135 @@
+# 三端 Deployment + Service
+# 镜像需先推送到 registry（替换 image: 前缀），或本地加载（k3s: import / kind: load / OrbStack 直接可用 compose 构建的镜像名）
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: publisher
+  namespace: veglia
+  labels: { app: publisher }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: publisher } }
+  template:
+    metadata: { labels: { app: publisher } }
+    spec:
+      containers:
+        - name: publisher
+          image: veglia/publisher:latest   # docker compose build 后本地可用
+          imagePullPolicy: IfNotPresent
+          ports: [{ containerPort: 3881, name: http }]
+          env:
+            - { name: MQTT_URL, value: mqtt://mosquitto:1883 }
+            - { name: HTTP_PORT, value: "3881" }
+            - { name: REGION, value: campus-a }
+            - { name: DEVICE, value: pub-01 }
+            - { name: PUB_MODE, value: generate }
+            - { name: TICK_MS, value: "1000" }
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { cpu: 500m, memory: 128Mi }
+          readinessProbe:
+            httpGet: { path: /api/status, port: 3881 }
+            initialDelaySeconds: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: publisher
+  namespace: veglia
+spec:
+  type: NodePort
+  selector: { app: publisher }
+  ports: [{ name: http, port: 3881, targetPort: 3881, nodePort: 38881 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: analyzer
+  namespace: veglia
+  labels: { app: analyzer }
+spec:
+  # 多副本可行：分析端使用 $share/analyzers 共享订阅，消息自动分摊
+  replicas: 1
+  selector: { matchLabels: { app: analyzer } }
+  template:
+    metadata: { labels: { app: analyzer } }
+    spec:
+      containers:
+        - name: analyzer
+          image: veglia/analyzer:latest
+          imagePullPolicy: IfNotPresent
+          ports: [{ containerPort: 3882, name: http }]
+          env:
+            - { name: MQTT_HOST, value: mosquitto }
+            - { name: MQTT_PORT, value: "1883" }
+            - { name: HTTP_PORT, value: "3882" }
+            - { name: DATA_DIR, value: /data }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { cpu: "1", memory: 512Mi }
+          readinessProbe:
+            httpGet: { path: /api/health, port: 3882 }
+            initialDelaySeconds: 5
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: analyzer-data }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: analyzer-data
+  namespace: veglia
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: analyzer
+  namespace: veglia
+spec:
+  type: NodePort
+  selector: { app: analyzer }
+  ports: [{ name: http, port: 3882, targetPort: 3882, nodePort: 38882 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: subscriber
+  namespace: veglia
+  labels: { app: subscriber }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: subscriber } }
+  template:
+    metadata: { labels: { app: subscriber } }
+    spec:
+      containers:
+        - name: subscriber
+          image: veglia/subscriber:latest
+          imagePullPolicy: IfNotPresent
+          ports: [{ containerPort: 3883, name: http }]
+          env:
+            - { name: MQTT_URL, value: mqtt://mosquitto:1883 }
+            - { name: HTTP_PORT, value: "3883" }
+          resources:
+            requests: { cpu: 20m, memory: 48Mi }
+            limits: { cpu: 500m, memory: 192Mi }
+          readinessProbe:
+            httpGet: { path: /api/health, port: 3883 }
+            initialDelaySeconds: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: subscriber
+  namespace: veglia
+spec:
+  type: NodePort
+  selector: { app: subscriber }
+  ports: [{ name: http, port: 3883, targetPort: 3883, nodePort: 38883 }]

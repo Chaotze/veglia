@@ -1,0 +1,20 @@
+Veglia — PLACEHOLDER
+
+形态
+  gui      桌面套壳：双击即启动并打开原生窗口
+             macOS 为 “Veglia <端>.app”（拖入“应用程序”即可）
+             Windows / Linux 运行 run-gui.sh（或 gui 目录内可执行）
+  headless 无头服务：默认已启用 Web UI，浏览器访问；加 --no-gui 或 VEGLIA_GUI=0 关闭自动打开
+
+启动（headless）
+  publisher:   ./veglia-publisher        http://127.0.0.1:3881
+  analyzer:    ./veglia-analyzer         http://127.0.0.1:3882
+  subscriber:  ./veglia-subscriber       http://127.0.0.1:3883
+
+前置：需要一个 MQTT 5 broker（默认 mqtt://127.0.0.1:1883），例如：
+  docker run -d -p 1883:1883 eclipse-mosquitto:2
+
+配置优先级：命令行 > 环境变量 > veglia.ini（共享）/ 各端 ini > 内置默认。
+常用环境变量：MQTT_URL、HTTP_PORT、REGION、DEVICE、PUB_MODE(generate|sample|idle)、TICK_MS、DATA_DIR、VEGLIA_GUI。
+样本模式数据在 examples/（publisher 产物内含）。
+详见项目 README 与 docs/PROTOCOL.md。

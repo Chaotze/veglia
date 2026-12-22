@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Veglia · MQTT5 分析端</title>
+<script src="echarts.min.js"></script>
+<style>
+:root{
+  --bg:#070b14;--panel:rgba(255,255,255,.045);--panel2:rgba(255,255,255,.08);--line:rgba(255,255,255,.09);
+  --text:#e6edf7;--muted:#8b98b3;--accent:#22d3ee;--accent2:#818cf8;--ok:#34d399;--warn:#fbbf24;--err:#f87171;
+  --radius:16px;--font:"SF Pro Display","PingFang SC","Helvetica Neue",system-ui,-apple-system,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;font-family:var(--font);color:var(--text);background:var(--bg);overflow-x:hidden;font-size:14px}
+.bg-orbs{position:fixed;inset:0;z-index:-1;overflow:hidden;
+  background:radial-gradient(1200px 600px at 10% -10%,rgba(34,211,238,.16),transparent 60%),
+             radial-gradient(900px 500px at 95% 5%,rgba(129,140,248,.18),transparent 60%),
+             radial-gradient(900px 600px at 50% 110%,rgba(52,211,153,.10),transparent 60%),
+             linear-gradient(180deg,#070b14,#0a1020 60%,#070b14)}
+.orb{position:absolute;border-radius:50%;filter:blur(90px);opacity:.35;animation:float 20s ease-in-out infinite}
+.o1{width:420px;height:420px;background:#22d3ee;top:-120px;left:-80px}
+.o2{width:380px;height:380px;background:#818cf8;top:20%;right:-140px;animation-delay:-7s}
+.o3{width:300px;height:300px;background:#34d399;bottom:-100px;left:40%;animation-delay:-13s}
+@keyframes float{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(28px) scale(1.08)}}
+
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:24px;padding:14px 28px;
+  background:rgba(7,11,20,.65);backdrop-filter:blur(18px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:12px}
+.logo{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font-size:20px;
+  background:linear-gradient(135deg,var(--accent2),#f472b6);box-shadow:0 8px 30px rgba(129,140,248,.35)}
+.title{font-weight:700;font-size:17px;letter-spacing:.01em}
+.title span{color:var(--accent2);font-weight:600}
+.sub{color:var(--muted);font-size:12px;margin-top:2px}
+.kpis{display:flex;gap:26px;margin-left:auto}
+.kpi{display:flex;flex-direction:column;align-items:flex-end;min-width:70px}
+.k-label{font-size:11px;color:var(--muted);letter-spacing:.08em;text-transform:uppercase}
+.k-val{font-size:19px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.2}
+.k-unit{font-size:11px;color:var(--muted)}
+.conn{display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;background:var(--panel);
+  border:1px solid var(--line);font-size:13px;white-space:nowrap}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--warn);animation:pulse 1.6s infinite}
+.conn.ok .dot{background:var(--ok)}.conn.err .dot{background:var(--err)}
+.conn.ok{color:var(--ok)}.conn.err{color:var(--err)}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,255,255,.25)}70%{box-shadow:0 0 0 9px rgba(255,255,255,0)}100%{box-shadow:0 0 0 0 rgba(255,255,255,0)}}
+
+.layout{display:grid;grid-template-columns:340px 1fr;gap:20px;padding:20px 28px 40px;max-width:1700px;margin:0 auto}
+.side{display:flex;flex-direction:column;gap:16px;position:sticky;top:84px;align-self:start;max-height:calc(100vh - 104px);overflow:auto;padding-right:2px}
+.card{background:linear-gradient(160deg,rgba(255,255,255,.065),rgba(255,255,255,.025));border:1px solid var(--line);
+  border-radius:var(--radius);padding:16px 18px;backdrop-filter:blur(14px);box-shadow:0 10px 40px rgba(0,0,0,.35)}
+.card h3{margin:0 0 12px;font-size:13px;letter-spacing:.1em;color:var(--muted);text-transform:uppercase;font-weight:600}
+.muted{color:var(--muted);font-size:12px}
+.row{display:flex;gap:10px;align-items:center}
+.row.between{justify-content:space-between}
+.btn{background:var(--panel2);border:1px solid var(--line);color:var(--text);padding:9px 14px;border-radius:11px;font-size:13px;
+  font-weight:600;cursor:pointer;transition:transform .15s,background .2s,box-shadow .2s;font-family:inherit;white-space:nowrap}
+.btn:hover{background:rgba(255,255,255,.13);transform:translateY(-1px)}
+.btn:active{transform:translateY(0)}
+.btn.small{padding:6px 10px;font-size:12px;border-radius:9px}
+.btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.kv{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px dashed rgba(255,255,255,.06);font-size:13px}
+.kv:last-child{border-bottom:none}
+.kv b{font-variant-numeric:tabular-nums;font-weight:600}
+.dev{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px dashed rgba(255,255,255,.06);font-size:13px}
+.dev:last-child{border-bottom:none}
+.dev .d-dot{width:8px;height:8px;border-radius:50%;background:var(--err);flex:none}
+.dev.on .d-dot{background:var(--ok);box-shadow:0 0 8px rgba(52,211,153,.8)}
+.dev .d-name{font-weight:600}
+.dev .d-meta{margin-left:auto;font-size:11px;color:var(--muted);text-align:right}
+.events{list-style:none;margin:0;padding:0;max-height:220px;overflow:auto;font-size:12px}
+.events li{padding:6px 0;border-bottom:1px dashed rgba(255,255,255,.06);display:flex;gap:8px;color:var(--muted);align-items:baseline}
+.events li b{color:var(--text);font-weight:600}
+.events li .k-spike b{color:var(--err)}.events li .k-level_shift b{color:var(--warn)}.events li .k-gap b{color:var(--accent2)}
+.events time{font-variant-numeric:tabular-nums;opacity:.7;min-width:56px;flex:none}
+
+.content{min-width:0}
+.tabs{display:inline-flex;gap:4px;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:12px;margin-bottom:16px}
+.tab{background:transparent;border:none;color:var(--muted);padding:8px 18px;border-radius:9px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;transition:all .2s}
+.tab.active{background:rgba(255,255,255,.1);color:var(--text)}
+.tabpane{display:none;animation:fade .35s ease}
+.tabpane.active{display:block}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px}
+.live{padding:14px 16px 8px;position:relative;overflow:hidden;cursor:pointer}
+.live:hover{border-color:rgba(34,211,238,.4)}
+.live::before{content:"";position:absolute;inset:-1px;border-radius:var(--radius);padding:1px;background:linear-gradient(135deg,rgba(129,140,248,.5),transparent 40%,transparent 60%,rgba(244,114,182,.4));-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none;opacity:.6}
+.live-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.live-name{font-size:12px;color:var(--muted)}
+.live-name b{display:block;color:var(--text);font-size:14px;font-weight:700}
+.live-val{font-size:32px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.02em;line-height:1.1;background:linear-gradient(90deg,#fff,var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent;transition:transform .2s;display:inline-block}
+.live-val.bump{transform:scale(1.06)}
+.live-unit{font-size:12px;color:var(--muted);font-weight:500;margin-left:4px}
+.tag{display:inline-block;font-size:10px;padding:3px 8px;border-radius:999px;background:rgba(129,140,248,.18);color:#c7d2fe;border:1px solid rgba(129,140,248,.3);letter-spacing:.03em}
+.tag.ok{background:rgba(52,211,153,.15);color:#a7f3d0;border-color:rgba(52,211,153,.3)}
+.tag.warn{background:rgba(251,191,36,.15);color:#fde68a;border-color:rgba(251,191,36,.3)}
+.chart{height:110px;margin-top:4px}
+.series-path{font-size:11px;color:var(--muted);opacity:.8}
+.empty{padding:60px 20px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:var(--radius);font-size:14px}
+.empty b{display:block;font-size:18px;color:var(--text);margin-bottom:6px}
+
+.detail-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px}
+.detail-head .back{margin-right:auto}
+.bigcard{padding:18px 20px}
+#bigChart{height:460px;width:100%}
+.model-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin:14px 0 4px}
+.mcell{background:rgba(0,0,0,.28);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.mcell .mk{font-size:11px;color:var(--muted);letter-spacing:.06em;text-transform:uppercase}
+.mcell .mv{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:3px}
+.mcell .mv small{font-size:11px;color:var(--muted);font-weight:500}
+.hintline{font-size:12px;color:var(--muted);margin-top:8px;line-height:1.6}
+.anom-table{width:100%;border-collapse:collapse;font-size:13px}
+.anom-table th{color:var(--muted);text-align:left;font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.08em;padding:8px 10px;border-bottom:1px solid var(--line)}
+.anom-table td{padding:8px 10px;border-bottom:1px dashed rgba(255,255,255,.06);font-variant-numeric:tabular-nums}
+.badge{display:inline-block;font-size:10px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);background:rgba(0,0,0,.3)}
+.badge.spike{color:#fca5a5;border-color:rgba(248,113,113,.4);background:rgba(248,113,113,.1)}
+.badge.level_shift{color:#fde68a;border-color:rgba(251,191,36,.4);background:rgba(251,191,36,.1)}
+.badge.gap{color:#c7d2fe;border-color:rgba(129,140,248,.4);background:rgba(129,140,248,.1)}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-thumb{background:rgba(255,255,255,.12);border-radius:8px}
+@media (max-width:1100px){.layout{grid-template-columns:1fr}.side{position:static;max-height:none}.kpis{display:none}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="bg-orbs"><div class="orb o1"></div><div class="orb o2"></div><div class="orb o3"></div></div>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">🔮</div>
+    <div><div class="title">Veglia <span>分析端</span></div><div class="sub">MQTT 5 · Python · 自适应预测引擎</div></div>
+  </div>
+  <div class="kpis">
+    <div class="kpi"><span class="k-label">序列</span><span class="k-val" id="kSeries">0</span></div>
+    <div class="kpi"><span class="k-label">接入速率</span><span class="k-val"><span id="kRate">0</span> <span class="k-unit">msg/min</span></span></div>
+    <div class="kpi"><span class="k-label">已存储</span><span class="k-val" id="kStored">0</span></div>
+    <div class="kpi"><span class="k-label">运行时长</span><span class="k-val" id="kUptime">0s</span></div>
+  </div>
+  <div class="conn" id="connPill"><span class="dot"></span><span id="connText">连接中…</span></div>
+</header>
+
+<main class="layout">
+  <aside class="side">
+    <section class="card">
+      <h3>服务健康</h3>
+      <div class="kv"><span>Broker</span><b id="hBroker">—</b></div>
+      <div class="kv"><span>MQTT 状态</span><b id="hConn">—</b></div>
+      <div class="kv"><span>存储点数</span><b id="hDb">0</b></div>
+      <div class="kv"><span>待冲刷</span><b id="hBuf">0</b></div>
+      <div class="kv"><span>版本</span><b id="hVer">—</b></div>
+    </section>
+    <section class="card">
+      <h3>设备</h3>
+      <div id="devList"><div class="muted">等待设备上报…</div></div>
+    </section>
+    <section class="card">
+      <h3>异常事件</h3>
+      <ul class="events" id="events"></ul>
+    </section>
+  </aside>
+
+  <section class="content">
+    <nav class="tabs">
+      <button class="tab active" data-tab="overview">实时总览</button>
+      <button class="tab" data-tab="detail">预测详情</button>
+      <button class="tab" data-tab="anoms">异常记录</button>
+    </nav>
+
+    <div id="tab-overview" class="tabpane active">
+      <div id="ovEmpty" class="empty"><b>等待遥测数据</b>发布端开始发布后，此处将出现各指标的实时卡片与预测摘要</div>
+      <div id="ovGrid" class="grid"></div>
+    </div>
+
+    <div id="tab-detail" class="tabpane">
+      <div id="detailEmpty" class="empty" style="margin-bottom:16px"><b>未选择序列</b>在「实时总览」点击一张卡片查看预测详情</div>
+      <div id="detailBody" style="display:none">
+        <div class="detail-head">
+          <div><div style="font-size:19px;font-weight:700" id="dTitle">—</div><div class="series-path" id="dPath">—</div></div>
+          <span class="tag" id="dState">warming</span>
+          <button class="btn small back" id="btnBack">← 返回总览</button>
+        </div>
+        <div class="card bigcard">
+          <div id="bigChart"></div>
+          <div class="model-grid" id="modelGrid"></div>
+          <div class="hintline" id="dHint"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="tab-anoms" class="tabpane">
+      <div class="card" style="padding:6px 0 0">
+        <table class="anom-table">
+          <thead><tr><th>时间</th><th>序列</th><th>类型</th><th>值</th><th>期望</th><th>z</th></tr></thead>
+          <tbody id="anomBody"><tr><td colspan="6" class="muted" style="text-align:center;padding:30px">暂无异常</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+const $ = id => document.getElementById(id);
+const S = { series:new Map(), ws:null, current:null, big:null, timer:0, anomalies:[], devices:[], health:null };
+const ACCENT = '#818cf8', ACCENT2 = '#22d3ee', OK = '#34d399', WARN = '#fbbf24', ERR = '#f87171';
+const chartTheme = { color:[ACCENT,ACCENT2,OK,WARN,'#f472b6','#60a5fa','#fb923c'] };
+echarts.registerTheme('veglia', chartTheme);
+const axisStyle = { axisLine:{lineStyle:{color:'rgba(255,255,255,.12)'}}, axisTick:{show:false},
+  axisLabel:{color:'#8b98b3',fontSize:10}, splitLine:{lineStyle:{color:'rgba(255,255,255,.05)'}} };
+const tooltipStyle = { backgroundColor:'rgba(10,16,32,.95)', borderColor:'rgba(255,255,255,.12)',
+  textStyle:{color:'#e6edf7',fontSize:12}, extraCssText:'backdrop-filter:blur(10px);border-radius:10px' };
+
+const api = async (path) => { const r = await fetch(path); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j; };
+const fmtUptime = s => s < 60 ? `${s.toFixed(0)}s` : s < 3600 ? `${Math.floor(s/60)}m${String(Math.floor(s%60)).padStart(2,'0')}s` : `${Math.floor(s/3600)}h${String(Math.floor(s%3600/60)).padStart(2,'0')}m`;
+const fmtTs = t => new Date(t*1000).toTimeString().slice(0,8);
+const fmtVal = (v, dec=2) => Math.abs(v) >= 1e6 ? v.toExponential(2) : Number(v).toFixed(Math.min(dec, 6));
+const fmtValFull = (v, dec=2) => Number(v).toFixed(Math.min(dec, 6));
+const addEvent = (a) => {
+  S.anomalies.unshift(a); if (S.anomalies.length > 200) S.anomalies.pop();
+  const ul = $('events'); const li = document.createElement('li'); li.className = 'k-' + (a.kind||'info');
+  li.innerHTML = `<time>${fmtTs(a.ts||Date.now()/1000)}</time><b>${a.kind||'info'}</b><span>${a.series||''} · ${fmtVal(a.value??0)}（期望 ${fmtVal(a.expected??0)}）</span>`;
+  ul.prepend(li); while (ul.children.length > 30) ul.lastChild.remove();
+  renderAnomTable();
+};
+function renderAnomTable() {
+  const tb = $('anomBody');
+  if (!S.anomalies.length) { tb.innerHTML = '<tr><td colspan="6" class="muted" style="text-align:center;padding:30px">暂无异常</td></tr>'; return; }
+  tb.innerHTML = S.anomalies.slice(0, 100).map(a => `<tr><td>${new Date((a.ts||0)*1000).toLocaleTimeString()}</td><td class="series-path">${a.series||''}</td>
+    <td><span class="badge ${a.kind}">${a.kind}</span></td><td>${fmtValFull(a.value??0)}</td><td>${fmtValFull(a.expected??0)}</td><td>${a.z ?? '—'}</td></tr>`).join('');
+}
+
+// ---------- 卡片 ----------
+function cardInfo(series) { return S.series.get(series); }
+function makeCard(st) {
+  const el = document.createElement('div'); el.className = 'card live';
+  const parts = st.series.split('/');
+  el.innerHTML = `<div class="live-head"><div class="live-name"><b>${st.label || parts[2]}</b>
+      <span class="series-path">${st.series}</span></div><span class="tag ${st.state==='ok'?'ok':'warn'}">${st.state==='ok'?'已建模':'采集中'}</span></div>
+    <div><span class="live-val">—</span><span class="live-unit">${st.unit||''}</span></div><div class="chart"></div>
+    <div class="muted" style="padding:4px 0 8px;font-size:11px" data-forecast>R² — · σ —</div>`;
+  $('ovGrid').appendChild(el);
+  const chart = echarts.init(el.querySelector('.chart'), null, { renderer:'canvas' });
+  chart.setOption({ animation:false, grid:{left:6,right:6,top:6,bottom:4},
+    tooltip:{...tooltipStyle, trigger:'axis', formatter: p => `${fmtTs(p[0].value[0])}<br/><b>${fmtVal(p[0].value[1])}</b> ${st.unit||''}`},
+    xAxis:{type:'time', show:false, min:'dataMin', max:'dataMax'},
+    yAxis:{type:'value', scale:true, show:false},
+    series:[{type:'line', showSymbol:false, smooth:0.3, lineStyle:{width:2, color:ACCENT2},
+      areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:'rgba(129,140,248,.35)'},{offset:1,color:'rgba(129,140,248,0)'}])}, data:[]}] });
+  const card = { el, chart, val:el.querySelector('.live-val'), tag:el.querySelector('.tag'),
+    forecastEl:el.querySelector('[data-forecast]'), data:[], pending:false };
+  el.addEventListener('click', () => openDetail(st.series));
+  return card;
+}
+function ensureCard(st) {
+  let card = cardInfo(st.series);
+  if (!card) { card = makeCard(st); S.series.set(st.series, card); $('ovEmpty').style.display = 'none'; }
+  return card;
+}
+function applySeriesMeta(list) {
+  for (const st of list) {
+    const card = ensureCard(st);
+    card.tag.textContent = st.state === 'ok' ? '已建模' : '采集中';
+    card.tag.className = `tag ${st.state==='ok'?'ok':'warn'}`;
+    if (st.model) card.forecastEl.textContent = `R² ${(st.model.r2??0).toFixed(3)} · σ ${fmtVal(st.model.sigma??0)} · ${st.model.periods?.length ? '周期 '+fmtVal(st.model.periods[0].period,1)+'s' : '无显著周期'}`;
+  }
+  $('kSeries').textContent = S.series.size;
+}
+function pushPoints(batch) {
+  for (const [series, pts] of Object.entries(batch)) {
+    const card = S.series.get(series); if (!card || !pts.length) continue;
+    for (const [t, v] of pts) card.data.push([t*1000, v]);
+    if (card.data.length > 600) card.data.splice(0, card.data.length - 600);
+    const [t, v] = pts[pts.length-1];
+    card.val.textContent = fmtVal(v); card.val.classList.add('bump'); setTimeout(()=>card.val.classList.remove('bump'), 180);
+  }
+  scheduleFlush();
+}
+let flushT = 0;
+function scheduleFlush() { if (!flushT) flushT = setTimeout(flushCharts, 220); }
+function flushCharts() { flushT = 0; for (const card of S.series.values()) card.chart.setOption({ series:[{data:card.data}] }); }
+
+// ---------- 详情 ----------
+function openDetail(series) {
+  S.current = series;
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === 'detail'));
+  document.querySelectorAll('.tabpane').forEach(p => p.classList.toggle('active', p.id === 'tab-detail'));
+  $('detailEmpty').style.display = 'none'; $('detailBody').style.display = 'block';
+  const parts = series.split('/');
+  $('dPath').textContent = series;
+  $('dTitle').textContent = cardInfo(series)?.el.querySelector('.live-name b')?.textContent || parts[2];
+  if (!S.big) {
+    S.big = echarts.init($('bigChart'), 'veglia', { renderer:'canvas' });
+    window.addEventListener('resize', () => S.big && S.big.resize());
+  }
+  refreshDetail(true);
+  clearInterval(S.timer); S.timer = setInterval(() => refreshDetail(false), 3000);
+}
+function refreshDetail(full) {
+  const series = S.current; if (!series) return;
+  const st = cardInfo(series);
+  const dec = 2;
+  api(`/api/series/${encodeURIComponent(series)}/history?limit=2000`)
+    .then(async h => {
+      const m = await api(`/api/series/${encodeURIComponent(series)}/model`).catch(() => null);
+      renderBig(h, m, st, dec);
+      if (m) renderModelGrid(m, st);
+    }).catch(() => {});
+}
+function renderBig(h, m, st, dec) {
+  const unit = st?.unit || h.unit || '';
+  const hist = h.points.map(([t, v]) => [t*1000, v]);
+  const seriesDefs = [
+    { name:'历史', type:'line', data:hist, showSymbol:false, smooth:0.25, z:3,
+      lineStyle:{width:2, color:ACCENT2},
+      areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:'rgba(34,211,238,.22)'},{offset:1,color:'rgba(34,211,238,0)'}])} },
+  ];
+  if (m && m.state === 'ok') {
+    const leg = [[m.fitted_tail, '模型拟合', '#f472b6', 2]];
+    for (const [tail, name, color, width] of leg) {
+      if (tail && tail.y?.length) {
+        const pts = tail.y.map((v, i) => [(tail.t0 + i*tail.dt)*1000, v]);
+        seriesDefs.push({ name, type:'line', data:pts, showSymbol:false, smooth:0.25, z:4, lineStyle:{width, color, type:'dashed'} });
+      }
+    }
+    const f = m.forecast, t0 = f.t0*1000, dt = f.dt*1000;
+    const mu = f.y.map((v, i) => [t0 + i*dt, v]);
+    const lo = f.lo.map((v, i) => [t0 + i*dt, v]);
+    const hi = f.hi.map((v, i) => [t0 + i*dt, v]);
+    seriesDefs.push(
+      { name:'预测下界', type:'line', data:lo, stack:'band', symbol:'none', silent:true, z:1, lineStyle:{opacity:0}, areaStyle:{opacity:0} },
+      { name:'95% 置信带', type:'line', data:hi.map((p,i) => [p[0], p[1]-lo[i][1]]), stack:'band', symbol:'none', silent:true, z:1,
+        lineStyle:{opacity:0}, areaStyle:{color:'rgba(244,114,182,.16)'} },
+      { name:'预测', type:'line', data:mu, showSymbol:false, smooth:0.25, z:5, lineStyle:{width:2.5, color:'#f472b6'} },
+    );
+  }
+  S.big.setOption({
+    animation:false, theme:'veglia',
+    grid:{left:52, right:16, top:26, bottom:40},
+    legend:{ show:true, top:0, right:6, textStyle:{color:'#8b98b3', fontSize:11},
+      data:['历史','模型拟合','预测','95% 置信带'], selected:{'预测下界':false} },
+    tooltip:{...tooltipStyle, trigger:'axis', axisPointer:{type:'cross', label:{backgroundColor:'rgba(129,140,248,.7)'}},
+      formatter: ps => ps.filter(p => p.seriesName !== '预测下界' && p.seriesName !== '95% 置信带')
+        .map(p => `${new Date(p.value[0]).toLocaleTimeString()} · <b>${p.seriesName}</b> ${fmtValFull(p.value[1], dec)} ${unit}`).join('<br/>') },
+    xAxis:{ type:'time', ...axisStyle, axisLabel:{...axisStyle.axisLabel, hideOverlap:true} },
+    yAxis:{ type:'value', scale:true, ...axisStyle, axisLabel:{...axisStyle.axisLabel, formatter: v => fmtVal(v, 1)} },
+    dataZoom:[{type:'inside'}, {type:'slider', height:18, bottom:8, borderColor:'rgba(255,255,255,.12)', textStyle:{color:'#8b98b3', fontSize:10}}],
+    series: seriesDefs,
+  }, { notMerge: false, lazyUpdate: true });
+}
+function renderModelGrid(m, st) {
+  $('dState').textContent = m.state === 'ok' ? '已建模 · ok' : '采集中 · warming';
+  $('dState').className = `tag ${m.state==='ok'?'ok':'warn'}`;
+  const periods = (m.periods||[]).map(p => `${fmtVal(p.period, p.period < 100 ? 2 : 1)}s ×${p.harmonics}`).join(' + ') || '—';
+  const cells = [
+    ['采样点', m.n, ''], ['采样间隔', fmtVal(m.dt, 2), 's'],
+    ['主周期', periods, ''], ['趋势', fmtVal(m.trend_per_hour, 3), '/h'],
+    ['R²', fmtVal(m.r2, 4), ''], ['残差 σ', fmtVal(m.sigma, 4), ''],
+    ['AR(1) φ', fmtVal(m.phi, 3), ''], ['预测时域', fmtVal((m.horizon_s||0)/60, 1), 'min'],
+    ['近 1h 异常', m.anomalies_last_hour ?? 0, ''],
+  ];
+  $('modelGrid').innerHTML = cells.map(([k, v, u]) => `<div class="mcell"><div class="mk">${k}</div><div class="mv">${v} ${u?`<small>${u}</small>`:''}</div></div>`).join('');
+  $('dHint').textContent = m.warn || (m.state === 'ok'
+    ? '实线为历史观测，虚线为模型拟合（fitted tail），粉色粗线与阴影为未来预测均值与 95% 置信带；可拖拽缩放查看细节。'
+    : '样本不足（< 40 点），以最近值 + 观测标准差给出基线预测，累积后自动进入自适应建模。');
+}
+
+// ---------- 设备 / 健康 ----------
+function renderDevices() {
+  const box = $('devList');
+  if (!S.devices.length) { box.innerHTML = '<div class="muted">等待设备上报…</div>'; return; }
+  box.innerHTML = S.devices.map(d => {
+    const age = d.last_seen_age_s ?? 999;
+    const on = d.online !== false && age < 60;
+    return `<div class="dev ${on?'on':''}"><span class="d-dot"></span>
+      <div><div class="d-name">${d.device||d.key}</div><div class="muted">${d.region||''} · ${d.mode||''} · ${d.metrics??'—'} 指标</div></div>
+      <div class="d-meta">${on ? '在线' : '离线'}<br>${fmtVal(age,0)}s 前</div></div>`;
+  }).join('');
+}
+function renderHealth() {
+  const h = S.health; if (!h) return;
+  $('hBroker').textContent = h.broker || '—';
+  $('hConn').textContent = h.connected ? '已连接' : '断开';
+  $('hConn').style.color = h.connected ? OK : ERR;
+  $('hDb').textContent = (h.store?.db_points ?? 0).toLocaleString();
+  $('hBuf').textContent = (h.store?.buffered ?? 0).toLocaleString();
+  $('hVer').textContent = h.version || '—';
+  $('kRate').textContent = h.ingest_per_min ?? 0;
+  $('kStored').textContent = (h.store?.db_points ?? 0).toLocaleString();
+  $('kUptime').textContent = fmtUptime(h.uptime_s || 0);
+  const pill = $('connPill'); pill.classList.toggle('ok', h.connected); pill.classList.toggle('err', !h.connected);
+  $('connText').textContent = h.connected ? 'Broker 已连接' : 'MQTT 断开重连中…';
+}
+
+// ---------- WS ----------
+function connectWS() {
+  const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'); S.ws = ws;
+  ws.onmessage = e => { const m = JSON.parse(e.data);
+    if (m.type === 'hello') { S.health = m.health; renderHealth(); applySeriesMeta(m.series||[]); renderDevices(); }
+    else if (m.type === 'sample') pushPoints(m.points||{});
+    else if (m.type === 'model') { /* 全量模型到来时仅刷新摘要行 */ }
+    else if (m.type === 'anomaly') addEvent(m.anomaly);
+    else if (m.type === 'devices') { S.devices = m.devices||[]; renderDevices(); }
+  };
+  ws.onclose = () => setTimeout(connectWS, 1500);
+  ws.onerror = () => ws.close();
+}
+
+// ---------- 启动 ----------
+(async () => {
+  try {
+    const h = await api('/api/health'); S.health = h; renderHealth();
+    const s = await api('/api/series'); applySeriesMeta(s.series||[]); renderDevices();
+    const a = await api('/api/anomalies'); (a.anomalies||[]).reverse().forEach(addEvent);
+  } catch (e) { $('ovEmpty').innerHTML = `<b>无法连接分析端 API</b>${e.message}`; }
+  connectWS();
+})();
+for (const t of document.querySelectorAll('.tab')) t.addEventListener('click', () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t));
+  document.querySelectorAll('.tabpane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + t.dataset.tab));
+});
+$('btnBack').addEventListener('click', () => { clearInterval(S.timer); S.current = null;
+  document.querySelector('.tab[data-tab=overview]').click(); });
+})();
+</script>
+</body>
+</html>

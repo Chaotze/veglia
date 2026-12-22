@@ -1,0 +1,45 @@
+# ---- VCS / CI / tooling ----
+.git
+.github/
+.idea/
+.vscode/
+.DS_Store
+**/.DS_Store
+
+# ---- Docs / history / deployment ----
+docs/
+history/
+README.md
+README.zh-CN.md
+k8s/
+mosquitto/
+
+# ---- Build outputs / caches ----
+publisher/build*/
+subscriber/build/
+analyzer/build/
+analyzer/dist/
+release/
+.cache/
+*.o
+*.a
+**/__pycache__/
+**/.pytest_cache/
+*.py[cod]
+.venv/
+**/.venv*/
+*.egg-info/
+
+# ---- Runtime data ----
+analyzer/data/
+*.db
+*.db-wal
+*.db-shm
+
+# ---- Local config / sample temp ----
+config/
+examples/*.tmp
+
+# ---- Docker build context trims ----
+desktop/
+third_party/webview/

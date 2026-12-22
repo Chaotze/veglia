@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Veglia · MQTT5 订阅端</title>
+<script src="echarts.min.js"></script>
+<style>
+:root{
+  --bg:#070b14;--panel:rgba(255,255,255,.045);--panel2:rgba(255,255,255,.08);--line:rgba(255,255,255,.09);
+  --text:#e6edf7;--muted:#8b98b3;--accent:#34d399;--accent2:#22d3ee;--ok:#34d399;--warn:#fbbf24;--err:#f87171;
+  --radius:16px;--font:"SF Pro Display","PingFang SC","Helvetica Neue",system-ui,-apple-system,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;font-family:var(--font);color:var(--text);background:var(--bg);overflow-x:hidden;font-size:14px}
+.bg-orbs{position:fixed;inset:0;z-index:-1;overflow:hidden;
+  background:radial-gradient(1200px 600px at 10% -10%,rgba(52,211,153,.14),transparent 60%),
+             radial-gradient(900px 500px at 95% 5%,rgba(34,211,238,.16),transparent 60%),
+             radial-gradient(900px 600px at 50% 110%,rgba(129,140,248,.10),transparent 60%),
+             linear-gradient(180deg,#070b14,#0a1020 60%,#070b14)}
+.orb{position:absolute;border-radius:50%;filter:blur(90px);opacity:.32;animation:float 20s ease-in-out infinite}
+.o1{width:420px;height:420px;background:#34d399;top:-120px;left:-80px}
+.o2{width:380px;height:380px;background:#22d3ee;top:20%;right:-140px;animation-delay:-7s}
+.o3{width:300px;height:300px;background:#818cf8;bottom:-100px;left:40%;animation-delay:-13s}
+@keyframes float{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(28px) scale(1.08)}}
+
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:24px;padding:14px 28px;
+  background:rgba(7,11,20,.65);backdrop-filter:blur(18px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:12px}
+.logo{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font-size:20px;
+  background:linear-gradient(135deg,var(--accent),var(--accent2));box-shadow:0 8px 30px rgba(52,211,153,.35)}
+.title{font-weight:700;font-size:17px;letter-spacing:.01em}
+.title span{color:var(--accent);font-weight:600}
+.sub{color:var(--muted);font-size:12px;margin-top:2px}
+.kpis{display:flex;gap:26px;margin-left:auto}
+.kpi{display:flex;flex-direction:column;align-items:flex-end;min-width:70px}
+.k-label{font-size:11px;color:var(--muted);letter-spacing:.08em;text-transform:uppercase}
+.k-val{font-size:19px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.2}
+.k-unit{font-size:11px;color:var(--muted)}
+.conn{display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;background:var(--panel);
+  border:1px solid var(--line);font-size:13px;white-space:nowrap}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--warn);animation:pulse 1.6s infinite}
+.conn.ok .dot{background:var(--ok)}.conn.err .dot{background:var(--err)}
+.conn.ok{color:var(--ok)}.conn.err{color:var(--err)}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,255,255,.25)}70%{box-shadow:0 0 0 9px rgba(255,255,255,0)}100%{box-shadow:0 0 0 0 rgba(255,255,255,0)}}
+
+.layout{display:grid;grid-template-columns:340px 1fr;gap:20px;padding:20px 28px 40px;max-width:1700px;margin:0 auto}
+.side{display:flex;flex-direction:column;gap:16px;position:sticky;top:84px;align-self:start;max-height:calc(100vh - 104px);overflow:auto;padding-right:2px}
+.card{background:linear-gradient(160deg,rgba(255,255,255,.065),rgba(255,255,255,.025));border:1px solid var(--line);
+  border-radius:var(--radius);padding:16px 18px;backdrop-filter:blur(14px);box-shadow:0 10px 40px rgba(0,0,0,.35)}
+.card h3{margin:0 0 12px;font-size:13px;letter-spacing:.1em;color:var(--muted);text-transform:uppercase;font-weight:600}
+.muted{color:var(--muted);font-size:12px}
+.kv{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px dashed rgba(255,255,255,.06);font-size:13px}
+.kv:last-child{border-bottom:none}
+.kv b{font-variant-numeric:tabular-nums;font-weight:600}
+.dev{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px dashed rgba(255,255,255,.06);font-size:13px}
+.dev:last-child{border-bottom:none}
+.dev .d-dot{width:8px;height:8px;border-radius:50%;background:var(--err);flex:none}
+.dev.on .d-dot{background:var(--ok);box-shadow:0 0 8px rgba(52,211,153,.8)}
+.dev .d-name{font-weight:600}
+.dev .d-meta{margin-left:auto;font-size:11px;color:var(--muted);text-align:right}
+.loglist{list-style:none;margin:0;padding:0;max-height:260px;overflow:auto;font-size:11.5px;font-family:"SF Mono",Menlo,Consolas,monospace}
+.loglist li{padding:4px 0;border-bottom:1px dashed rgba(255,255,255,.05);display:flex;gap:8px;color:var(--muted);align-items:baseline;min-width:0}
+.loglist li b{color:var(--accent2);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
+.loglist li span{flex:none;font-variant-numeric:tabular-nums}
+.loglist time{font-variant-numeric:tabular-nums;opacity:.7;flex:none}
+
+.content{min-width:0}
+.tabs{display:inline-flex;gap:4px;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:12px;margin-bottom:16px}
+.tab{background:transparent;border:none;color:var(--muted);padding:8px 18px;border-radius:9px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;transition:all .2s}
+.tab.active{background:rgba(255,255,255,.1);color:var(--text)}
+.tabpane{display:none;animation:fade .35s ease}
+.tabpane.active{display:block}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px}
+.live{padding:14px 16px 8px;position:relative;overflow:hidden}
+.live::before{content:"";position:absolute;inset:-1px;border-radius:var(--radius);padding:1px;background:linear-gradient(135deg,rgba(52,211,153,.5),transparent 40%,transparent 60%,rgba(34,211,238,.4));-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none;opacity:.6}
+.live-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.live-name{font-size:12px;color:var(--muted)}
+.live-name b{display:block;color:var(--text);font-size:14px;font-weight:700}
+.live-val{font-size:32px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.02em;line-height:1.1;background:linear-gradient(90deg,#fff,var(--accent));-webkit-background-clip:text;background-clip:text;color:transparent;transition:transform .2s;display:inline-block}
+.live-val.bump{transform:scale(1.06)}
+.live-unit{font-size:12px;color:var(--muted);font-weight:500;margin-left:4px}
+.tag{display:inline-block;font-size:10px;padding:3px 8px;border-radius:999px;background:rgba(52,211,153,.15);color:#a7f3d0;border:1px solid rgba(52,211,153,.3);letter-spacing:.03em}
+.tag.violet{background:rgba(129,140,248,.18);color:#c7d2fe;border-color:rgba(129,140,248,.3)}
+.tag.warn{background:rgba(251,191,36,.15);color:#fde68a;border-color:rgba(251,191,36,.3)}
+.tag.err{background:rgba(248,113,113,.15);color:#fca5a5;border-color:rgba(248,113,113,.3)}
+.chart{height:110px;margin-top:4px}
+.series-path{font-size:11px;color:var(--muted);opacity:.8}
+.fc-line{padding:4px 0 8px;font-size:11px;color:var(--muted)}
+.fc-line b{color:var(--accent)}
+.empty{padding:60px 20px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:var(--radius);font-size:14px}
+.empty b{display:block;font-size:18px;color:var(--text);margin-bottom:6px}
+.anomtable{width:100%;border-collapse:collapse;font-size:13px}
+.anomtable th{color:var(--muted);text-align:left;font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.08em;padding:8px 10px;border-bottom:1px solid var(--line)}
+.anomtable td{padding:8px 10px;border-bottom:1px dashed rgba(255,255,255,.06);font-variant-numeric:tabular-nums}
+.badge{display:inline-block;font-size:10px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);background:rgba(0,0,0,.3)}
+.badge.spike{color:#fca5a5;border-color:rgba(248,113,113,.4);background:rgba(248,113,113,.1)}
+.badge.level_shift{color:#fde68a;border-color:rgba(251,191,36,.4);background:rgba(251,191,36,.1)}
+.badge.gap{color:#c7d2fe;border-color:rgba(129,140,248,.4);background:rgba(129,140,248,.1)}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-thumb{background:rgba(255,255,255,.12);border-radius:8px}
+@media (max-width:1100px){.layout{grid-template-columns:1fr}.side{position:static;max-height:none}.kpis{display:none}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="bg-orbs"><div class="orb o1"></div><div class="orb o2"></div><div class="orb o3"></div></div>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">📡</div>
+    <div><div class="title">Veglia <span>订阅端</span></div><div class="sub">MQTT 5 · Go · 原始数据与分析结果</div></div>
+  </div>
+  <div class="kpis">
+    <div class="kpi"><span class="k-label">序列</span><span class="k-val" id="kSeries">0</span></div>
+    <div class="kpi"><span class="k-label">消息速率</span><span class="k-val"><span id="kRate">0</span> <span class="k-unit">msg/min</span></span></div>
+    <div class="kpi"><span class="k-label">累计消息</span><span class="k-val" id="kTotal">0</span></div>
+    <div class="kpi"><span class="k-label">运行时长</span><span class="k-val" id="kUptime">0s</span></div>
+  </div>
+  <div class="conn" id="connPill"><span class="dot"></span><span id="connText">连接中…</span></div>
+</header>
+
+<main class="layout">
+  <aside class="side">
+    <section class="card">
+      <h3>链路状态</h3>
+      <div class="kv"><span>Broker</span><b id="hBroker">—</b></div>
+      <div class="kv"><span>MQTT 订阅</span><b id="hSub">—</b></div>
+      <div class="kv"><span>分析端</span><b id="hAnalyzer">—</b></div>
+      <div class="kv"><span>版本</span><b>v1.0.0</b></div>
+    </section>
+    <section class="card">
+      <h3>设备</h3>
+      <div id="devList"><div class="muted">等待设备上报…</div></div>
+    </section>
+    <section class="card">
+      <h3>原始消息</h3>
+      <ul class="loglist" id="logList"></ul>
+    </section>
+  </aside>
+
+  <section class="content">
+    <nav class="tabs">
+      <button class="tab active" data-tab="live">实时数据</button>
+      <button class="tab" data-tab="analysis">分析结果</button>
+      <button class="tab" data-tab="anoms">异常事件</button>
+    </nav>
+
+    <div id="tab-live" class="tabpane active">
+      <div id="liveEmpty" class="empty"><b>等待 MQTT 消息</b>订阅 veglia/# 后，遥测将实时出现在这里</div>
+      <div id="liveGrid" class="grid"></div>
+    </div>
+
+    <div id="tab-analysis" class="tabpane">
+      <div id="anEmpty" class="empty"><b>分析端暂无结果</b>分析端建模完成后，模型摘要将在这里出现</div>
+      <div id="anGrid" class="grid"></div>
+    </div>
+
+    <div id="tab-anoms" class="tabpane">
+      <div class="card" style="padding:6px 0 0">
+        <table class="anomtable">
+          <thead><tr><th>时间</th><th>序列</th><th>类型</th><th>值</th><th>期望</th><th>z</th></tr></thead>
+          <tbody id="anomBody"><tr><td colspan="6" class="muted" style="text-align:center;padding:30px">暂无异常</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+const $ = id => document.getElementById(id);
+const S = { cards:new Map(), ancards:new Map(), anomalies:[], counters:{}, ws:null };
+const ACCENT = '#34d399', ACCENT2 = '#22d3ee', VIOLET = '#818cf8';
+const chartTheme = { color:[ACCENT,ACCENT2,VIOLET,'#fbbf24','#f87171','#f472b6','#60a5fa'] };
+echarts.registerTheme('veglia', chartTheme);
+const tooltipStyle = { backgroundColor:'rgba(10,16,32,.95)', borderColor:'rgba(255,255,255,.12)',
+  textStyle:{color:'#e6edf7',fontSize:12}, extraCssText:'backdrop-filter:blur(10px);border-radius:10px' };
+
+const api = async (path) => { const r = await fetch(path); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j; };
+const fmtUptime = s => s < 60 ? `${s.toFixed(0)}s` : s < 3600 ? `${Math.floor(s/60)}m${String(Math.floor(s%60)).padStart(2,'0')}s` : `${Math.floor(s/3600)}h${String(Math.floor(s%3600/60)).padStart(2,'0')}m`;
+const fmtTs = t => new Date(t*1000).toTimeString().slice(0,8);
+const fmtVal = (v, dec=2) => Math.abs(v) >= 1e6 ? v.toExponential(2) : Number(v).toFixed(Math.min(dec, 6));
+const fmtValFull = (v, dec=2) => Number(v).toFixed(Math.min(dec, 6));
+const shortName = series => { const p = series.split('/'); return p[2] || series; };
+
+// ---------- 实时卡片 ----------
+function ensureLiveCard(series, meta={}) {
+  let card = S.cards.get(series);
+  if (card) {
+    // 补充首次创建时尚未拿到的元数据
+    if (meta.label && card.el) {
+      card.el.querySelector('.live-name b').textContent = meta.label || shortName(series);
+      card.el.querySelector('.live-unit').textContent = meta.unit || '';
+      card.el.querySelector('.tag').textContent = meta.type === 'bool' ? '开关' : '遥测';
+      card.bool = meta.type === 'bool';
+    }
+    return card;
+  }
+  const el = document.createElement('div'); el.className = 'card live';
+  el.innerHTML = `<div class="live-head"><div class="live-name"><b>${meta.label || shortName(series)}</b>
+      <span class="series-path">${series}</span></div><span class="tag">${meta.type==='bool'?'开关':'遥测'}</span></div>
+    <div><span class="live-val">—</span><span class="live-unit">${meta.unit||''}</span></div><div class="chart"></div>
+    <div class="fc-line">速率 — msg/min</div>`;
+  $('liveGrid').appendChild(el); $('liveEmpty').style.display = 'none';
+  const chart = echarts.init(el.querySelector('.chart'), null, { renderer:'canvas' });
+  chart.setOption({ animation:false, grid:{left:6,right:6,top:6,bottom:4},
+    tooltip:{...tooltipStyle, trigger:'axis', formatter: p => `${fmtTs(p[0].value[0])}<br/><b>${fmtVal(p[0].value[1])}</b> ${meta.unit||''}`},
+    xAxis:{type:'time', show:false, min:'dataMin', max:'dataMax'},
+    yAxis:{type:'value', scale:true, show:false},
+    series:[{type:'line', showSymbol:false, smooth:0.3, lineStyle:{width:2, color:ACCENT},
+      areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:'rgba(52,211,153,.32)'},{offset:1,color:'rgba(52,211,153,0)'}])}, data:[]}] });
+  card = { el, chart, val:el.querySelector('.live-val'), rate:el.querySelector('.fc-line'), data:[], bool: meta.type==='bool' };
+  S.cards.set(series, card);
+  return card;
+}
+function pushPoints(batch) {
+  for (const [series, pts] of Object.entries(batch)) {
+    if (!pts.length) continue;
+    const card = S.cards.get(series); if (!card) continue;
+    for (const p of pts) card.data.push([p.t*1000, p.v]);
+    if (card.data.length > 300) card.data.splice(0, card.data.length - 300);
+    const last = pts[pts.length-1];
+    card.val.textContent = card.bool ? (last.v ? 'ON' : 'OFF') : fmtVal(last.v);
+    card.val.classList.add('bump'); setTimeout(()=>card.val.classList.remove('bump'), 180);
+  }
+  scheduleFlush();
+}
+let flushT = 0;
+function scheduleFlush(){ if (!flushT) flushT = setTimeout(flushCharts, 220); }
+function flushCharts(){ flushT = 0; for (const c of S.cards.values()) c.chart.setOption({ series:[{data:c.data}] }); }
+
+// ---------- 分析结果卡片 ----------
+function ensureAnCard(series) {
+  let card = S.ancards.get(series);
+  if (card) return card;
+  const el = document.createElement('div'); el.className = 'card live';
+  el.innerHTML = `<div class="live-head"><div class="live-name"><b>${shortName(series)}</b>
+      <span class="series-path">${series}</span></div><span class="tag violet">模型</span></div>
+    <div class="fc-line" data-model style="padding:8px 0 10px;font-size:12.5px;line-height:1.7">等待分析端模型…</div>`;
+  $('anGrid').appendChild(el); $('anEmpty').style.display = 'none';
+  card = { el, modelEl:el.querySelector('[data-model]'), tag:el.querySelector('.tag') };
+  S.ancards.set(series, card);
+  return card;
+}
+function applyModel(series, m) {
+  const card = ensureAnCard(series);
+  if (!m || typeof m !== 'object') return;
+  if (m.state !== 'ok') { card.modelEl.innerHTML = `<span class="muted">采集中（${m.n ?? '—'} 点）…</span>`; return; }
+  const per = (m.periods||[]).map(p => `${fmtVal(p.period, p.period < 100 ? 2 : 1)}s`).join(' + ') || '无';
+  const r2c = m.r2 >= 0.9 ? ACCENT : m.r2 >= 0.6 ? ACCENT2 : '#fbbf24';
+  card.modelEl.innerHTML = `R² <b style="color:${r2c}">${fmtVal(m.r2,4)}</b> · σ ${fmtVal(m.sigma,3)} · 周期 ${per}
+    · 趋势 ${fmtVal(m.trend_per_hour,2)}/h · AR(1) φ ${fmtVal(m.phi,2)} · 预测 ${(m.horizon_s/60).toFixed(1)} min`;
+  if (m.r2 >= 0.8) { card.tag.textContent = '高拟合'; card.tag.className = 'tag'; }
+  else if (m.r2 >= 0.5) { card.tag.textContent = '中等拟合'; card.tag.className = 'tag violet'; }
+  else { card.tag.textContent = '弱结构'; card.tag.className = 'tag warn'; }
+}
+
+// ---------- 设备 / 日志 / 异常 ----------
+function renderDevices(devices) {
+  const box = $('devList');
+  if (!devices || !devices.length) { box.innerHTML = '<div class="muted">等待设备上报…</div>'; return; }
+  box.innerHTML = devices.map(d => {
+    const st = d.status || {}; const on = st.online !== false;
+    return `<div class="dev ${on?'on':''}"><span class="d-dot"></span>
+      <div><div class="d-name">${st.device || d.key}</div><div class="muted">${st.region||''} · ${st.mode||''} · ${st.metrics??'—'} 指标</div></div>
+      <div class="d-meta">${on ? '在线' : '离线'}</div></div>`;
+  }).join('');
+}
+function renderLog(entries) {
+  const ul = $('logList');
+  ul.innerHTML = entries.map(e => `<li><time>${fmtTs(e.t)}</time><b>${e.topic.replace(/^veglia\//,'')}</b><span>${fmtVal(e.value??0)}</span></li>`).join('');
+  while (ul.children.length > 40) ul.lastChild.remove();
+}
+function addAnomaly(a) {
+  S.anomalies.unshift(a); if (S.anomalies.length > 200) S.anomalies.pop();
+  renderAnoms();
+}
+function renderAnoms() {
+  const tb = $('anomBody');
+  if (!S.anomalies.length) { tb.innerHTML = '<tr><td colspan="6" class="muted" style="text-align:center;padding:30px">暂无异常</td></tr>'; return; }
+  tb.innerHTML = S.anomalies.slice(0, 100).map(a => `<tr><td>${new Date((a.ts||0)*1000).toLocaleTimeString()}</td><td class="series-path">${a.series||''}</td>
+    <td><span class="badge ${a.kind}">${a.kind}</span></td><td>${fmtValFull(a.value??0)}</td><td>${fmtValFull(a.expected??0)}</td><td>${a.z ?? '—'}</td></tr>`).join('');
+}
+
+// ---------- WS ----------
+function connectWS() {
+  const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'); S.ws = ws;
+  ws.onmessage = e => { const m = JSON.parse(e.data);
+    if (m.type === 'hello') { applyState(m); }
+    else if (m.type === 'sample') pushPoints(m.points||{});
+    else if (m.type === 'model') applyModel(m.series, m.data);
+    else if (m.type === 'anomaly') addAnomaly({...(m.data||{}), series:m.series});
+    else if (m.type === 'device') renderDeviceOne(m);
+    else if (m.type === 'analyzer_health') { const h = m.health||{}; $('hAnalyzer').textContent = h.online ? `在线 · ${h.series??'—'} 序列` : '离线';
+      $('hAnalyzer').style.color = h.online ? ACCENT : '#f87171'; }
+  };
+  ws.onclose = () => setTimeout(connectWS, 1500);
+  ws.onerror = () => ws.close();
+}
+function renderDeviceOne(m) {
+  // 单设备更新：拉一次全量（简单可靠）
+  api('/api/state').then(applyState).catch(()=>{});
+}
+function applyState(st) {
+  for (const s of st.series||[]) {
+    const card = ensureLiveCard(s.series, s);
+    if (s.model) applyModel(s.series, s.model);
+    card.rate.textContent = `速率 ${s.rate_per_min ?? 0} msg/min`;
+  }
+  renderDevices(st.devices);
+  if (st.health) { const h = st.health;  // 分析端心跳
+    $('hAnalyzer').textContent = h.online ? `在线 · ${h.series ?? '—'} 序列` : '离线';
+    $('hAnalyzer').style.color = h.online ? ACCENT : '#f87171';
+  }
+  if (st.counters) {
+    // 全局速率：由两次快照的增量估算
+    if (S.counters && S._snapAt) {
+      const dt = (Date.now() - S._snapAt) / 1000;
+      const dv = (st.counters.ingest_total||0) - (S.counters.ingest_total||0);
+      if (dt > 0.5 && dv >= 0) { S._gRate = Math.round(dv / dt * 60); $('kRate').textContent = S._gRate.toLocaleString(); }
+    }
+    S.counters = st.counters; S._snapAt = Date.now();
+    $('kTotal').textContent = (st.counters.ingest_total||0).toLocaleString();
+    $('kUptime').textContent = fmtUptime(st.counters.uptime_s||0);
+  }
+  $('kSeries').textContent = (st.series||[]).length;
+}
+
+// ---------- 启动 ----------
+(async () => {
+  try {
+    const st = await api('/api/state'); applyState(st);
+    // 回填最近原始日志与已累积的点
+    const log = await api('/api/log?limit=40'); renderLog(log.log||[]);
+    const state = st.series || [];
+    for (const s of state) {
+      const h = await api(`/api/series/${encodeURIComponent(s.series)}/history?limit=300`).catch(()=>null);
+      if (h && h.points && h.points.length) pushPoints({[s.series]: h.points});
+    }
+  } catch (e) { $('liveEmpty').innerHTML = `<b>无法连接订阅端 API</b>${e.message}`; }
+  connectWS();
+})();
+for (const t of document.querySelectorAll('.tab')) t.addEventListener('click', () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t));
+  document.querySelectorAll('.tabpane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + t.dataset.tab));
+});
+// 运行时长与全局速率本地推进
+setInterval(() => {
+  if (S.counters && S._snapAt) {
+    $('kUptime').textContent = fmtUptime(S.counters.uptime_s + (Date.now() - S._snapAt) / 1000);
+    if (S._gRate !== undefined) $('kRate').textContent = S._gRate.toLocaleString();
+  }
+  // 周期拉一次快照驱动速率估算 + 链路状态
+  api('/api/state').then(applyState).catch(()=>{});
+  api('/api/health').then(h => {
+    $('hBroker').textContent = h.broker || '—';
+    $('hSub').textContent = h.connected ? 'veglia/# 已订阅' : '重连中…';
+    $('hSub').style.color = h.connected ? ACCENT : '#f87171';
+    const pill = $('connPill'); pill.classList.toggle('ok', h.connected); pill.classList.toggle('err', !h.connected);
+    $('connText').textContent = h.connected ? 'MQTT 已订阅' : 'MQTT 重连中…';
+  }).catch(()=>{});
+}, 2000);
+})();
+</script>
+</body>
+</html>

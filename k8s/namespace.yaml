@@ -1,0 +1,6 @@
+# Veglia —— Kubernetes 清单（单副本演示；分析端可用共享订阅水平扩容）
+# 用法：kubectl apply -f k8s/
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: veglia

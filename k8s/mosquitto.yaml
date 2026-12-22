@@ -1,0 +1,78 @@
+# broker：StatefulSet（持久化）+ Service
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mosquitto-config
+  namespace: veglia
+data:
+  mosquitto.conf: |
+    listener 1883 0.0.0.0
+    protocol mqtt
+    allow_anonymous true
+    max_keepalive 3600
+    max_inflight_messages 100
+    max_queued_messages 2000
+    max_packet_size 262144
+    max_topic_alias 10
+    persistence true
+    persistence_location /mosquitto/data/
+    autosave_interval 300
+    log_dest stdout
+    log_type error warning notice information
+    connection_messages true
+    sys_interval 10
+    set_tcp_nodelay true
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mosquitto-data
+  namespace: veglia
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mosquitto
+  namespace: veglia
+  labels: { app: mosquitto }
+spec:
+  serviceName: mosquitto
+  replicas: 1
+  selector:
+    matchLabels: { app: mosquitto }
+  template:
+    metadata:
+      labels: { app: mosquitto }
+    spec:
+      containers:
+        - name: mosquitto
+          image: eclipse-mosquitto:2
+          ports: [{ containerPort: 1883, name: mqtt }]
+          volumeMounts:
+            - { name: config, mountPath: /mosquitto/config/mosquitto.conf, subPath: mosquitto.conf, readOnly: true }
+            - { name: data, mountPath: /mosquitto/data }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          livenessProbe:
+            tcpSocket: { port: 1883 }
+            initialDelaySeconds: 5
+      volumes:
+        - name: config
+          configMap: { name: mosquitto-config }
+        - name: data
+          persistentVolumeClaim: { claimName: mosquitto-data }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mosquitto
+  namespace: veglia
+spec:
+  selector: { app: mosquitto }
+  ports: [{ name: mqtt, port: 1883, targetPort: 1883 }]

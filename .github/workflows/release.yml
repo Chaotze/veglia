@@ -1,0 +1,100 @@
+# Veglia 发布流水线 —— 3 端 × 3 平台 × 2 架构 × 2 形态 = 36 个产物
+# 触发：push tag v*（手动 workflow_dispatch 亦可）
+# 说明：每个平台一个 job，内部调用 release/release.sh 并设置 VEGLIA_PLATFORMS/VEGLIA_ARCHS，
+#       脚本统一负责 GUI/headless 两种形态、命名与打包，避免 CI 与本地逻辑分叉。
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  # ─────────────────────────── macOS（原生 .app + headless，amd64 + aarch64）
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.27" }
+      - name: 构建 macOS 全部项
+        env:
+          VEGLIA_PLATFORMS: macos
+          SKIP_CROSS: "0"
+        run: ./release/release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veglia-macos
+          path: release/dist/*
+          if-no-files-found: warn
+
+  # ─────────────────────────── Windows（WebView2 原生壳 + headless）
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.27" }
+      - uses: astral-sh/setup-uv@v5
+      - uses: mlugg/setup-zig@v2
+        with: { version: "0.13.0" }
+      - name: 构建 Windows 全部项
+        shell: bash
+        env:
+          VEGLIA_PLATFORMS: windows
+        run: |
+          # Git Bash 下 release.sh 可直接运行；zip 由脚本调用 zip（Windows runner 自带）
+          ./release/release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veglia-windows
+          path: release/dist/*
+          if-no-files-found: warn
+
+  # ─────────────────────────── Linux（GTK/WebKit 桌面壳 + headless，docker 交叉）
+  linux:
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.27" }
+      - uses: docker/setup-qemu-action@v3
+        if: matrix.arch == 'arm64'
+      - name: 构建 Linux ${{ matrix.arch }} 全部项
+        env:
+          VEGLIA_PLATFORMS: linux
+          VEGLIA_ARCHS: ${{ matrix.arch == 'arm64' && 'aarch64' || 'amd64' }}
+        run: |
+          docker buildx build --platform "linux/${{ matrix.arch }}" --load \
+            -t "veglia/linux-build:${{ matrix.arch }}" docker/ -f docker/linux-build.Dockerfile
+          ./release/release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veglia-linux-${{ matrix.arch }}
+          path: release/dist/*
+          if-no-files-found: warn
+
+  # ─────────────────────────── 汇总发布
+  github-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: artifacts, pattern: veglia-* }
+      - name: 展平
+        run: |
+          mkdir -p release/dist
+          find artifacts -type f \( -name "*.zip" -o -name "*.tar.gz" \) -exec mv {} release/dist/ \;
+          ls -lh release/dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release/dist/*
+          generate_release_notes: true

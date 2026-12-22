@@ -1,0 +1,251 @@
+// main.c — 发布端入口：参数解析、事件循环线程、webview（桌面版）
+#include "app.h"
+#include "conf.h"
+#include <getopt.h>
+#include <pthread.h>
+#include <signal.h>
+#include <unistd.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+static struct mg_mgr s_mgr;
+
+static void *worker_loop(void *arg) {
+  (void) arg;
+  while (!g_stop) {
+    app_tick(now_ms());
+    mqtt_tick();
+    mg_mgr_poll(&s_mgr, 20);
+  }
+  return NULL;
+}
+
+static void on_signal(int sig) {
+  (void) sig;
+  g_stop = 1;
+}
+
+int gui_run(const char *url);  // gui.c
+
+// 分层解析：CLI（显式给出）> 环境变量 > INI > 默认值
+static const char *resolve_str(const char *cli, const char *env_name, const char *section, const char *key,
+                               const char *def) {
+  if (cli && *cli) return cli;
+  const char *e = getenv(env_name);
+  if (e && *e) return e;
+  const char *v = conf_get(section, key);
+  if (v && *v) return v;
+  return def;
+}
+
+static long resolve_int(const char *cli, const char *env_name, const char *section, const char *key, long def) {
+  const char *s = resolve_str(cli, env_name, section, key, NULL);
+  return s && *s ? atol(s) : def;
+}
+
+static int find_sample_dir(const char *explicit_dir, char *out, size_t n) {
+  const char *cands[6];
+  int nc = 0;
+  if (explicit_dir && *explicit_dir) {
+    cands[nc++] = explicit_dir;
+  } else {
+    const char *e = getenv("SAMPLE_DIR");
+    if (e && *e) cands[nc++] = e;
+    cands[nc++] = "examples";
+    cands[nc++] = "../examples";
+    cands[nc++] = "../../examples";
+    cands[nc++] = "/app/examples";
+  }
+  for (int i = 0; i < nc; i++) {
+    char p[1024];
+    snprintf(p, sizeof p, "%s/temperature.txt", cands[i]);
+    if (access(p, R_OK) == 0) {
+      snprintf(out, n, "%s", cands[i]);
+      return 0;
+    }
+  }
+  return -1;
+}
+
+static void usage(void) {
+  fprintf(stderr,
+          "Veglia 发布端（MQTT 5）v%s\n"
+          "用法: publisher [选项]\n"
+          "  --port N          HTTP/WS 端口（默认 3881，或 HTTP_PORT）\n"
+          "  --broker URL      MQTT 地址（默认 mqtt://127.0.0.1:1883，或 MQTT_URL）\n"
+          "  --region R        区域（默认 campus-a，或 REGION）\n"
+          "  --device D        设备（默认 pub-01，或 DEVICE）\n"
+          "  --mode M          启动模式 generate|sample|idle（默认 generate，或 PUB_MODE）\n"
+          "  --tick-ms N       采样周期（默认 1000）\n"
+          "  --metrics CSV     启用的指标 id 列表（逗号分隔）\n"
+          "  --seed N          生成器随机种子\n"
+          "  --root DIR        Web 静态目录（默认 web）\n"
+          "  --sample-dir DIR  样本数据目录（默认自动查找 examples/）\n"
+          "  --gui / --no-gui  强制桌面窗口 / 无头（默认：双击无控制台→GUI，终端→无头）\n"
+          "  --no-autostart    启动后不自动开始发布\n"
+          "配置优先级：命令行 > 环境变量 > publisher.ini > veglia.ini > 默认值\n",
+          VEGLIA_VERSION);
+}
+
+int main(int argc, char **argv) {
+  const char *port = NULL, *broker = NULL, *region = NULL, *device = NULL, *mode = NULL;
+  const char *metrics_csv = NULL, *root = "web", *sample_dir = NULL;
+  const char *tick_arg = NULL, *seed_arg = NULL;
+  int gui_mode = -1;  // -1 未指定；1 强制 GUI；0 强制无头
+  bool autostart = true;
+
+  static struct option longopts[] = {
+      {"port", 1, NULL, 'p'},        {"broker", 1, NULL, 'b'},     {"region", 1, NULL, 'r'},
+      {"device", 1, NULL, 'd'},      {"mode", 1, NULL, 'm'},       {"tick-ms", 1, NULL, 't'},
+      {"metrics", 1, NULL, 'M'},     {"seed", 1, NULL, 's'},       {"root", 1, NULL, 'R'},
+      {"sample-dir", 1, NULL, 'S'},  {"gui", 0, NULL, 'g'},        {"no-gui", 0, NULL, 'G'},
+      {"no-autostart", 0, NULL, 'N'}, {"help", 0, NULL, 'h'},      {NULL, 0, NULL, 0}};
+  int ch;
+  while ((ch = getopt_long(argc, argv, "", longopts, NULL)) != -1) {
+    switch (ch) {
+      case 'p': port = optarg; break;
+      case 'b': broker = optarg; break;
+      case 'r': region = optarg; break;
+      case 'd': device = optarg; break;
+      case 'm': mode = optarg; break;
+      case 't': tick_arg = optarg; break;
+      case 'M': metrics_csv = optarg; break;
+      case 's': seed_arg = optarg; break;
+      case 'R': root = optarg; break;
+      case 'S': sample_dir = optarg; break;
+      case 'g': gui_mode = 1; break;
+      case 'G': gui_mode = 0; break;
+      case 'N': autostart = false; break;
+      default: usage();
+        return ch == 'h' ? 0 : 2;
+    }
+  }
+
+  // INI（共享 + 自有；自有覆盖共享中的同名键）
+  char shared_path[512], own_path[512];
+  int nconf = conf_discover(shared_path, sizeof shared_path, own_path, sizeof own_path);
+  const char *files[2];
+  int nf = 0;
+  if (nconf & 1) files[nf++] = shared_path;
+  if (nconf & 2) files[nf++] = own_path;
+  conf_load_files(files, nf);
+  if (nf) fprintf(stderr, "[config] 已加载配置：%s%s%s\n", (nconf & 1) ? shared_path : "",
+                  ((nconf & 3) == 3) ? " + " : "", (nconf & 2) ? own_path : "");
+
+  // broker：--broker > MQTT_URL > [broker] url > host+port > 默认
+  broker = resolve_str(broker, "MQTT_URL", "broker", "url", NULL);
+  if (!broker || !*broker) {
+    const char *host = conf_get("broker", "host"), *p = conf_get("broker", "port");
+    if (host && *host) {
+      static char urlbuf[256];
+      snprintf(urlbuf, sizeof urlbuf, "mqtt://%s:%s", host, (p && *p) ? p : "1883");
+      broker = urlbuf;
+    } else {
+      broker = "mqtt://127.0.0.1:1883";
+    }
+  }
+  port = resolve_str(port, "HTTP_PORT", "publisher", "http_port", "3881");
+  region = resolve_str(region, "REGION", "publisher", "region", "campus-a");
+  device = resolve_str(device, "DEVICE", "publisher", "device", "pub-01");
+  mode = resolve_str(mode, "PUB_MODE", "publisher", "mode", "generate");
+  metrics_csv = resolve_str(metrics_csv, "PUB_METRICS", "publisher", "metrics", NULL);
+  long tick_ms = resolve_int(tick_arg, "TICK_MS", "publisher", "tick_ms", 1000);
+  long seed = resolve_int(seed_arg, "GEN_SEED", "publisher", "seed", 0);
+  sample_dir = resolve_str(sample_dir, "SAMPLE_DIR", "publisher", "sample_dir", NULL);
+
+  signal(SIGINT, on_signal);
+  signal(SIGTERM, on_signal);
+  signal(SIGPIPE, SIG_IGN);
+
+  mg_log_set(MG_LL_ERROR);
+  mg_mgr_init(&s_mgr);
+  app_init(&s_mgr);
+  snprintf(g_cfg.broker.url, sizeof g_cfg.broker.url, "%s", broker);
+  snprintf(g_cfg.region, sizeof g_cfg.region, "%s", region);
+  snprintf(g_cfg.device, sizeof g_cfg.device, "%s", device);
+  if (tick_ms >= 100 && tick_ms <= 60000) g_cfg.tick_ms = (int) tick_ms;
+  if (seed > 0) g_cfg.generation.seed = (uint64_t) seed;
+  mqtt_set_identity(g_cfg.region, g_cfg.device);
+
+  // 样本数据（examples/）
+  char dir[512];
+  if (find_sample_dir(sample_dir, dir, sizeof dir) == 0) {
+    char err[256];
+    int rows = sample_load(dir, err, sizeof err);
+    if (rows > 0) {
+      snprintf(g_cfg.sample.dir, sizeof g_cfg.sample.dir, "%s", dir);
+      g_cfg.sample.loaded = true;
+      g_cfg.sample.rows = rows;
+      if (rows > 0) {
+        g_cfg.sample.start_ts = sample_rows()[0].t;
+        g_cfg.sample.end_ts = sample_rows()[rows - 1].t;
+      }
+      fprintf(stderr, "[sample] 已加载 %s：%d 个时间点，%.0f ~ %.0f\n", dir, rows, g_cfg.sample.start_ts,
+              g_cfg.sample.end_ts);
+    } else {
+      snprintf(g_cfg.sample.error, sizeof g_cfg.sample.error, "%s", err);
+      fprintf(stderr, "[sample] %s（样本模式不可用，生成模式不受影响）\n", err);
+    }
+  } else {
+    snprintf(g_cfg.sample.error, sizeof g_cfg.sample.error, "未找到 examples/ 目录");
+    fprintf(stderr, "[sample] 未找到 examples/ 目录（样本模式不可用）\n");
+  }
+
+  if (metrics_csv && *metrics_csv) app_set_enabled_metrics(metrics_csv);
+
+  // 二合一启动决策：
+  //   显式 --gui/--no-gui 优先；否则 Windows 下“有无控制台”决定（双击无控制台→GUI，终端有控制台→无头）；
+  //   其他平台沿用旧默认（macOS 桌面版默认 GUI，headless 构建由编译期去掉 VEGLIA_GUI）。
+  bool gui;
+  if (gui_mode >= 0) {
+    gui = gui_mode == 1;
+  } else {
+#ifdef _WIN32
+    gui = GetConsoleWindow() == NULL;  // 双击运行无控制台 → 桌面窗口
+#else
+    gui = true;
+#endif
+  }
+  // 终端里想强制弹桌面窗口：--gui 即可（上面已处理）。
+
+  if (app_start_http(root, port) != 0) return 1;
+
+  mqtt_connect(&s_mgr, &g_cfg.broker);
+
+  if (autostart) {
+    char err[256] = {0};
+    if (strcmp(mode, "sample") == 0)
+      app_start_sample(err, sizeof err);
+    else if (strcmp(mode, "generate") == 0)
+      app_start_generate();
+    if (err[0]) fprintf(stderr, "[publisher] %s\n", err);
+  }
+
+#ifdef VEGLIA_GUI
+  if (gui) {
+    pthread_t th;
+    if (pthread_create(&th, NULL, worker_loop, NULL) != 0) {
+      fprintf(stderr, "[publisher] 无法启动工作线程，回退为 headless\n");
+      worker_loop(NULL);
+    } else {
+      char url[64];
+      snprintf(url, sizeof url, "http://127.0.0.1:%s/", port);
+      gui_run(url);
+      g_stop = 1;
+      pthread_join(th, NULL);
+    }
+  } else {
+    worker_loop(NULL);
+  }
+#else
+  (void) gui;
+  worker_loop(NULL);
+#endif
+
+  mqtt_shutdown();
+  for (int i = 0; i < 8; i++) mg_mgr_poll(&s_mgr, 30);  // 冲刷断开报文
+  mg_mgr_free(&s_mgr);
+  fprintf(stderr, "[publisher] 已退出\n");
+  return 0;
+}

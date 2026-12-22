@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon.png">
+<!-- <link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48"> -->
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<title>Veglia 订阅端</title>
+<script src="echarts.min.js"></script>
+<script>
+(function(){
+  var pref='auto';
+  try{ pref=localStorage.getItem('veglia-theme')||'auto'; }catch(e){}
+  var sys=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+  document.documentElement.dataset.themePref=pref;
+  document.documentElement.dataset.theme=pref==='auto'?sys:pref;
+})();
+</script>
+<style>
+/* ============ Veglia Design v5 · Carbon —— IBM UI Shell / 0 圆角 / Plex ============
+   参考 ibm.com 与 carbondesignsystem.com 实测值：48px 黑色 Shell、导航 3px 蓝色下划线、
+   按钮与输入框 0 圆角、输入框下划线、Tag 是唯一圆角元素。规范见 docs/DESIGN.md */
+@font-face{font-family:"IBM Plex Sans";src:url("fonts/plex-sans-300.woff") format("woff");font-weight:300;font-display:swap}
+@font-face{font-family:"IBM Plex Sans";src:url("fonts/plex-sans-400.woff") format("woff");font-weight:400;font-display:swap}
+@font-face{font-family:"IBM Plex Sans";src:url("fonts/plex-sans-600.woff") format("woff");font-weight:600;font-display:swap}
+@font-face{font-family:"IBM Plex Mono";src:url("fonts/plex-mono-400.woff") format("woff");font-weight:400;font-display:swap}
+@font-face{font-family:"IBM Plex Serif";src:url("fonts/plex-serif-600.woff") format("woff");font-weight:600;font-display:swap}
+@font-face{font-family:"IBM Plex Serif";src:url("fonts/plex-serif-700.woff") format("woff");font-weight:700;font-display:swap}
+:root{
+  --font:"IBM Plex Sans","PingFang SC","Microsoft YaHei",-apple-system,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+  --ease:cubic-bezier(.2,0,.38,.9);--speed:110ms;
+}
+:root[data-theme="light"]{
+  --bg:#ffffff;--layer:#f4f4f4;--layer-2:#e0e0e0;--field:#f4f4f4;
+  --line:#e0e0e0;--line-strong:#8d8d8d;
+  --text:#161616;--text-2:#525252;--text-3:#8d8d8d;
+  --blue:#0f62fe;--blue-hover:#0043ce;--blue-soft:#edf5ff;--blue-tag:#d0e2ff;--blue-tag-text:#0043ce;
+  --ok:#00b37e;--ok-soft:#e3fcf2;--ok-text:#04543f;
+  --warn:#f1c21b;--warn-soft:#fcf4d6;--warn-text:#684e00;
+  --err:#da1e28;--err-soft:#fff1f1;--err-text:#a2191f;
+  --violet:#8a3ffc;--violet-soft:#f6f2ff;--violet-text:#491d8b;
+  --hover:#e8e8e8;--focus:#0f62fe;--sel:#d0e2ff;--pop:#ffffff;
+  --shell-bg:rgba(255,255,255,.55);--shell-divider:rgba(224,224,224,.9);--shell-text:#525252;--shell-strong:#161616;
+  --shell-hover:#f4f4f4;--shell-active:#f4f4f4;--shell-meta:#8d8d8d;--shell-kpi:#161616;
+}
+:root[data-theme="dark"]{
+  --bg:#161616;--layer:#262626;--layer-2:#393939;--field:#262626;
+  --line:#393939;--line-strong:#6f6f6f;
+  --text:#f4f4f4;--text-2:#c6c6c6;--text-3:#8d8d8d;
+  --blue:#4589ff;--blue-hover:#78a9ff;--blue-soft:#00205c;--blue-tag:#0043ce;--blue-tag-text:#d0e2ff;
+  --ok:#2ee6a8;--ok-soft:#043b2c;--ok-text:#7ff2cd;
+  --warn:#f1c21b;--warn-soft:#3d2f00;--warn-text:#fddc69;
+  --err:#fa4d56;--err-soft:#520408;--err-text:#ffb3b8;
+  --violet:#be95ff;--violet-soft:#31135e;--violet-text:#d4bbff;
+  --hover:#353535;--focus:#4589ff;--sel:#002d9c;--pop:#262626;
+  --shell-bg:rgba(22,22,22,.5);--shell-divider:rgba(57,57,57,.85);--shell-text:#c6c6c6;--shell-strong:#ffffff;
+  --shell-hover:#2c2c2c;--shell-active:#262626;--shell-meta:#a8a8a8;--shell-kpi:#f4f4f4;
+}
+*{box-sizing:border-box}
+html{height:100%}
+body{min-height:100%}
+body{margin:0;font-family:var(--font);font-size:14px;line-height:1.43;letter-spacing:.16px;
+  color:var(--text);background:var(--bg);-webkit-font-smoothing:antialiased;overflow-x:hidden}
+::selection{background:var(--sel)}
+:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--line-strong);border:2px solid transparent;background-clip:padding-box}
+
+.shell{position:sticky;top:0;z-index:50;display:flex;align-items:stretch;height:48px;background:var(--shell-bg);color:var(--shell-strong);border-bottom:1px solid var(--shell-divider);
+  -webkit-backdrop-filter:blur(12px) saturate(1.6);backdrop-filter:blur(12px) saturate(1.6)}
+.shell-brand{display:flex;align-items:center;gap:10px;padding:0 16px;flex:none;color:var(--shell-strong);text-decoration:none}
+.shell-brand svg:not(.shell-logo){width:20px;height:20px;flex:none;color:var(--shell-strong)}
+.shell-logo{height:22px;width:67.5px;flex:none;color:var(--blue);display:block;overflow:visible}
+.shell-brand span{font-weight:500;font-size:12px;color:var(--text-2);letter-spacing:.32px;padding-left:12px;border-left:1px solid var(--shell-divider)}
+.shell-nav{display:flex;align-items:stretch;flex:none}
+.shell-nav button{position:relative;display:flex;align-items:center;height:48px;padding:0 16px;background:none;border:none;
+  color:var(--shell-text);font:inherit;font-size:14px;letter-spacing:.16px;cursor:pointer;transition:background var(--speed) var(--ease),color var(--speed) var(--ease)}
+.shell-nav button:hover{background:var(--shell-hover);color:var(--shell-strong)}
+.shell-nav button::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;background:transparent}
+.shell-nav button.on{color:var(--shell-strong);background:var(--shell-active)}
+.shell-nav button.on::after{background:var(--blue)}
+.shell-spacer{flex:1}
+.shell-kpis{display:flex;align-items:center}
+.sk{display:flex;flex-direction:column;justify-content:center;padding:0 14px;height:48px;border-left:1px solid var(--shell-divider);white-space:nowrap}
+.sk i{font-style:normal;font-size:11px;line-height:1.2;color:var(--shell-meta);letter-spacing:.32px}
+.sk b{font-family:var(--mono);font-weight:400;font-size:13px;line-height:1.4;color:var(--shell-kpi);letter-spacing:0}
+.sk b u{text-decoration:none;font-family:var(--font);font-size:11px;color:var(--shell-meta);margin-left:3px}
+.shell-status{display:flex;align-items:center;gap:8px;padding:0 14px;height:48px;border-left:1px solid var(--shell-divider);
+  font-size:12px;letter-spacing:.32px;color:var(--shell-text);white-space:nowrap}
+.sq{width:8px;height:8px;background:var(--text-3);flex:none}
+.shell-status.ok{color:var(--ok-text)}.shell-status.ok .sq{background:var(--ok)}
+.shell-status.err{color:var(--err-text)}.shell-status.err .sq{background:var(--err)}
+.shell-theme{display:flex;align-items:stretch;border-left:1px solid var(--shell-divider);flex:none}
+.shell-theme button{position:relative;width:44px;background:none;border:none;color:var(--shell-text);display:grid;place-items:center;cursor:pointer}
+.shell-theme button:hover{background:var(--shell-hover);color:var(--shell-strong)}
+.shell-theme button::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;background:transparent}
+.shell-theme button.on{color:var(--shell-strong)}.shell-theme button.on::after{background:var(--blue)}
+.shell-theme svg{width:16px;height:16px}
+
+.workbench{display:grid;grid-template-columns:320px minmax(0,1fr);min-height:calc(100vh - 48px)}
+.panel{background:var(--layer);border-right:1px solid var(--line);position:sticky;top:48px;align-self:stretch;
+  height:calc(100vh - 48px);display:flex;flex-direction:column;overflow-y:auto;overflow-x:hidden}
+.psec-grow{flex:1 1 auto;min-height:280px;display:flex;flex-direction:column;overflow:hidden}
+.psec{flex:none;padding:16px;border-bottom:1px solid var(--line)}
+.psec:last-child{border-bottom:none}
+.eyebrow{font-size:11px;line-height:1.3;letter-spacing:.32px;color:var(--text-3);font-weight:400;margin:0 0 12px;display:flex;align-items:center;gap:8px}
+.eyebrow::after{content:"";flex:1;height:1px;background:var(--line)}
+.stage{min-width:0;display:flex;flex-direction:column}
+.stage-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;padding:20px 24px 16px;border-bottom:1px solid var(--line)}
+.stage-head h1{margin:0;font-size:24px;line-height:1.25;font-weight:400;letter-spacing:0}
+.stage-head .sub{margin-top:4px;font-size:12px;letter-spacing:.32px;color:var(--text-2)}
+.stage-body{padding:20px 24px 40px;min-width:0}
+
+.kv{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:7px 0;border-bottom:1px solid var(--line);font-size:13px;letter-spacing:.16px}
+.kv:last-child{border-bottom:none}
+.kv span{color:var(--text-2)}
+.kv b{font-family:var(--mono);font-weight:400;font-size:12px;color:var(--text);text-align:right;word-break:break-all}
+.kv b.good{color:var(--ok-text)}.kv b.bad{color:var(--err-text)}
+.dev{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+.dev:last-child{border-bottom:none}
+.dev .d-sq{width:8px;height:8px;background:var(--text-3);flex:none}
+.dev.on .d-sq{background:var(--ok)}
+.dev .d-name{font-size:13px;font-weight:600;letter-spacing:.16px}
+.dev .d-sub{font-size:11px;letter-spacing:.32px;color:var(--text-3);margin-top:1px}
+.dev .d-meta{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--text-3);text-align:right}
+.loglist{list-style:none;margin:0;padding:0;flex:1 1 auto;min-height:0;overflow:auto}
+.loglist li{display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:8px;align-items:baseline;padding:5px 0;
+  border-bottom:1px solid var(--line);font-family:var(--mono);font-size:11px;color:var(--text-2)}
+.loglist li:last-child{border-bottom:none}
+.loglist time{color:var(--text-3);font-size:10.5px}
+.loglist .tp{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.loglist .vl{font-variant-numeric:tabular-nums;color:var(--text);text-align:right}
+.hintline{font-size:12px;letter-spacing:.16px;color:var(--text-3);line-height:1.5}
+
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:0;background:var(--bg);border:1px solid var(--line);border-right:none;border-bottom:none;box-shadow:inset -1px -1px 0 0 var(--line)}
+.tile{background:var(--bg);padding:16px 16px 8px;position:relative;border-right:1px solid var(--line);border-bottom:1px solid var(--line);transition:background var(--speed) var(--ease)}
+.tile:hover{background:var(--layer)}
+.tile-head{position:relative;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:8px}
+.tile-name{min-width:0}
+.tile-name .id{font-family:var(--mono);font-size:11px;letter-spacing:.16px;color:var(--text-3);display:block;margin-top:2px;overflow:hidden;text-overflow:ellipsis}
+.tile-name b{font-size:13px;font-weight:600;letter-spacing:.16px;color:var(--text);display:block}
+.tile-val{font-family:var(--mono);font-size:32px;line-height:1.1;font-weight:400;letter-spacing:-.5px;color:var(--text);
+  font-variant-numeric:tabular-nums;transition:color .5s var(--ease);display:inline-block}
+.tile-val.flash{color:var(--blue);transition:none}
+.tile-unit{font-family:var(--font);font-size:12px;color:var(--text-3);margin-left:4px;letter-spacing:.16px}
+.tile .spark{height:56px;margin:6px -6px 0}
+.tile .rate-line{padding:2px 0 10px;font-family:var(--mono);font-size:11px;letter-spacing:.16px;color:var(--text-3)}
+.tile .model-line{padding:8px 0 10px;font-family:var(--mono);font-size:11px;line-height:1.6;letter-spacing:.16px;color:var(--text-3)}
+.tile .model-line b{color:var(--text);font-weight:400}
+.tag{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:16px;font-size:11px;letter-spacing:.16px;
+  font-weight:400;white-space:nowrap;background:var(--layer-2);color:var(--text-2);border:1px solid transparent}
+.tag.blue{background:var(--blue-tag);color:var(--blue-tag-text)}
+.tag.ok{background:var(--ok-soft);color:var(--ok-text)}
+.tag.warn{background:var(--warn-soft);color:var(--warn-text)}
+.tag.err{background:var(--err-soft);color:var(--err-text)}
+.tag.violet{background:var(--violet-soft);color:var(--violet-text)}
+.tile-head-actions{display:flex;align-items:center;gap:6px;flex:none;transition:opacity var(--speed) var(--ease)}
+/* X 热点：绝对定位在徽章右上方，覆盖并略大于徽章；进入热点时徽章淡出、X 淡入 */
+.tile-x{position:absolute;top:-2px;right:-6px;z-index:2;display:grid;place-items:center;width:30px;height:24px;
+  border:none;border-radius:0;background:transparent;color:var(--text-3);cursor:pointer;padding:0;
+  opacity:0;transform:scale(.8);pointer-events:auto;
+  transition:opacity var(--speed) var(--ease),transform var(--speed) var(--ease)}
+/* 进入 X 热点：徽章淡出、X 出现（覆盖原徽章位置） */
+.tile-x:hover,.tile-x:focus-visible{opacity:1;transform:scale(1)}
+.tile-x:hover ~ .tile-head-actions,.tile-x:focus-visible ~ .tile-head-actions{opacity:0}
+/* 变红触发区 = 图标本身（小于热点），悬停图标才变红 */
+.tile-x svg{width:12px;height:12px;transition:color var(--speed) var(--ease);pointer-events:auto}
+/* 变红只发生在图标本身（小于热点容器） */
+.tile-x svg:hover{color:var(--err)}
+.hidden-note{grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 14px;background:var(--layer);
+  border-right:1px solid var(--line);border-bottom:1px solid var(--line);font-size:12px;color:var(--text-3)}
+.hidden-note b{font-weight:500;color:var(--text-2)}
+.chip-restore{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border:1px solid var(--line-strong);border-radius:0;
+  background:var(--bg);color:var(--text-2);font:inherit;font-size:11.5px;cursor:pointer}
+.chip-restore:hover{border-color:var(--text-2);color:var(--text);background:var(--hover)}
+.chip-restore svg{width:10px;height:10px}
+.empty{grid-column:1/-1;background:var(--bg);padding:76px 24px;text-align:center;color:var(--text-2);border:none}
+.empty::before{content:"";display:block;width:28px;height:2px;background:var(--blue);margin:0 auto 20px}
+.empty b{display:block;font-size:17px;font-weight:400;letter-spacing:0;color:var(--text);margin-bottom:6px}
+.empty span.d{display:block;font-size:12px;letter-spacing:.32px;color:var(--text-3);max-width:440px;margin:0 auto;line-height:1.6}
+
+.dtable{width:100%;border-collapse:collapse;font-size:13px;letter-spacing:.16px;border:1px solid var(--line)}
+.dtable th{text-align:left;font-weight:400;font-size:11px;letter-spacing:.32px;text-transform:uppercase;color:var(--text-2);
+  padding:10px 12px;background:var(--layer);border-bottom:1px solid var(--line);border-right:1px solid var(--line);white-space:nowrap}
+.dtable td{padding:8px 12px;border-bottom:1px solid var(--line);border-right:1px solid var(--line);font-family:var(--mono);font-size:12px;letter-spacing:0}
+.dtable th:last-child,.dtable td:last-child{border-right:none}
+.dtable tr:last-child td{border-bottom:none}
+.dtable tbody tr:hover{background:var(--layer)}
+.badge{display:inline-block;font-family:var(--font);font-size:11px;letter-spacing:.16px;padding:0 8px;height:20px;line-height:20px;border-radius:16px}
+.badge.spike{color:var(--err-text);background:var(--err-soft)}
+.badge.level_shift{color:var(--warn-text);background:var(--warn-soft)}
+.badge.gap{color:var(--violet-text);background:var(--violet-soft)}
+@media (max-width:1120px){
+  .workbench{grid-template-columns:1fr}
+  .panel{position:static;max-height:none;border-right:none;border-bottom:1px solid var(--line)}
+  .shell-kpis{display:none}
+}
+@media (max-width:760px){.shell-nav{display:none}.shell-brand span{display:none}.stage-head{flex-direction:column;align-items:flex-start}.stage-body{padding:16px}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header class="shell">
+  <a class="shell-brand" href="#" aria-label="Veglia">
+    <svg class="shell-logo" viewBox="2 85 580 189" role="img" aria-label="Veglia">
+      <defs>
+        <pattern id="vstripes" width="10" height="22" patternUnits="userSpaceOnUse"><rect width="10" height="11" fill="currentColor"/></pattern>
+        <clipPath id="capTop"><rect x="2" y="85" width="580" height="15"/></clipPath>
+        <clipPath id="capBot"><rect x="2" y="259" width="580" height="15"/></clipPath>
+      </defs>
+      <text x="0" y="230" font-family="'IBM Plex Serif',Georgia,serif" font-weight="700" font-size="200" letter-spacing="-3" fill="url(#vstripes)">Veglia</text>
+      <text x="0" y="230" font-family="'IBM Plex Serif',Georgia,serif" font-weight="700" font-size="200" letter-spacing="-3" fill="currentColor" clip-path="url(#capTop)">Veglia</text>
+      <text x="0" y="230" font-family="'IBM Plex Serif',Georgia,serif" font-weight="700" font-size="200" letter-spacing="-3" fill="currentColor" clip-path="url(#capBot)">Veglia</text>
+    </svg><span>MQTT5 订阅端</span>
+  </a>
+  <nav class="shell-nav" aria-label="视图">
+    <button class="on" data-tab="live">实时总览</button>
+    <button data-tab="analysis">分析结果</button>
+    <button data-tab="anoms">异常事件</button>
+  </nav>
+  <div class="shell-spacer"></div>
+  <div class="shell-kpis">
+    <div class="sk"><i>序列</i><b id="kSeries">0</b></div>
+    <div class="sk"><i>消息速率</i><b><span id="kRate">0</span><u>msg/min</u></b></div>
+    <div class="sk"><i>累计消息</i><b id="kTotal">0</b></div>
+    <div class="sk"><i>运行</i><b id="kUptime">0s</b></div>
+  </div>
+  <div class="shell-status" id="connPill"><span class="sq"></span><span id="connText">连接中…</span></div>
+  <div class="shell-theme" id="themeSeg" role="group" aria-label="主题">
+    <button data-pref="auto" title="跟随系统" aria-label="跟随系统"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><circle cx="16" cy="16" r="11"/><path d="M16 5a11 11 0 0 1 0 22Z" fill="currentColor" stroke="none"/></svg></button>
+    <button data-pref="light" title="浅色" aria-label="浅色"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="16" cy="16" r="6"/><path d="M16 3v3M16 26v3M3 16h3M26 16h3M6.6 6.6l2.1 2.1M23.3 23.3l2.1 2.1M6.6 25.4l2.1-2.1M23.3 8.7l2.1-2.1"/></svg></button>
+    <button data-pref="dark" title="深色" aria-label="深色"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M27 17a11 11 0 1 1-12-14 9 9 0 0 0 12 14Z"/></svg></button>
+  </div>
+</header>
+
+<div class="workbench">
+  <aside class="panel">
+    <section class="psec">
+      <h3 class="eyebrow">链路状态</h3>
+      <div class="kv"><span>Broker</span><b id="hBroker">—</b></div>
+      <div class="kv"><span>MQTT 状态</span><b id="hSub">—</b></div>
+      <div class="kv"><span>订阅主题</span><b>veglia/#</b></div>
+      <div class="kv"><span>分析端</span><b id="hAnalyzer">—</b></div>
+      <div class="kv"><span>版本</span><b id="hVer">—</b></div>
+    </section>
+    <section class="psec">
+      <h3 class="eyebrow">设备</h3>
+      <div id="devList"><div class="hintline">等待设备上报…</div></div>
+    </section>
+    <section class="psec psec-grow">
+      <h3 class="eyebrow">原始消息</h3>
+      <ul class="loglist" id="logList"></ul>
+    </section>
+  </aside>
+
+  <section class="stage">
+    <div class="stage-head">
+      <div>
+        <h1 id="stageTitle">实时总览</h1>
+        <div class="sub" id="stageSub">订阅 veglia/# 的遥测流</div>
+      </div>
+    </div>
+    <div class="stage-body">
+      <div id="view-live">
+        <div id="liveGrid" class="tiles"><div id="liveEmpty" class="empty"><b>等待 MQTT 消息</b><span class="d">订阅 veglia/# 后，遥测将实时出现在这里</span></div></div>
+      </div>
+      <div id="view-analysis" style="display:none">
+        <div id="anGrid" class="tiles"><div id="anEmpty" class="empty"><b>分析端暂无结果</b><span class="d">分析端建模完成后，模型摘要将在这里出现</span></div></div>
+      </div>
+      <div id="view-anoms" style="display:none">
+        <table class="dtable">
+          <thead><tr><th>时间</th><th>序列</th><th>类型</th><th>值</th><th>期望</th><th>z</th></tr></thead>
+          <tbody id="anomBody"><tr><td colspan="6" style="text-align:center;padding:30px;color:var(--text-3);font-family:var(--font)">暂无异常</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+const $ = id => document.getElementById(id);
+const S = { cards:new Map(), ancards:new Map(), anomalies:[], counters:{}, ws:null, hiddenLive:new Set(), hiddenAn:new Set() };
+try { JSON.parse(localStorage.getItem('veglia-hidden-sub-live')||'[]').forEach(x=>S.hiddenLive.add(x)); JSON.parse(localStorage.getItem('veglia-hidden-sub-an')||'[]').forEach(x=>S.hiddenAn.add(x)); } catch(e) {}
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+// ---------- 主题 ----------
+const mql = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+const prefNow = () => document.documentElement.dataset.themePref || 'auto';
+const effTheme = () => prefNow() === 'auto' ? (mql && mql.matches ? 'dark' : 'light') : prefNow();
+function syncTheme() {
+  document.documentElement.dataset.theme = effTheme();
+  for (const b of document.querySelectorAll('#themeSeg button')) b.classList.toggle('on', b.dataset.pref === prefNow());
+}
+function repaint() {
+  for (const card of S.cards.values()) { card.chart.dispose(); card.chart = echarts.init(card.el.querySelector('.spark'), null, { renderer:'canvas' }); card.chart.setOption(sparkOption()); card.chart.setOption({ series:[{data:card.data}] }); }
+}
+function setPref(p) {
+  document.documentElement.dataset.themePref = p;
+  try { localStorage.setItem('veglia-theme', p); } catch (e) {}
+  syncTheme(); repaint();
+}
+for (const b of document.querySelectorAll('#themeSeg button')) b.addEventListener('click', () => setPref(b.dataset.pref));
+if (mql) { const onSys = () => { if (prefNow() === 'auto') { syncTheme(); repaint(); } }; mql.addEventListener ? mql.addEventListener('change', onSys) : mql.addListener(onSys); }
+
+function chartColors() {
+  const dark = effTheme() === 'dark';
+  return { dark, accent: dark ? '#4589ff' : '#0f62fe',
+    area: dark ? 'rgba(69,137,255,.18)' : 'rgba(15,98,254,.10)',
+    tipBg: dark ? '#262626' : '#ffffff', tipBorder: dark ? '#525252' : '#e0e0e0', tipText: dark ? '#f4f4f4' : '#161616' };
+}
+const api = async (path) => { const r = await fetch(path); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j; };
+const fmtUptime = s => s < 60 ? `${s.toFixed(0)}s` : s < 3600 ? `${Math.floor(s/60)}m${String(Math.floor(s%60)).padStart(2,'0')}s` : `${Math.floor(s/3600)}h${String(Math.floor(s%3600/60)).padStart(2,'0')}m`;
+const fmtTs = t => new Date(t*1000).toTimeString().slice(0,8);
+const fmtVal = (v, dec=2) => Math.abs(v) >= 1e6 ? v.toExponential(2) : Number(v).toFixed(Math.min(dec, 6));
+const fmtValFull = (v, dec=2) => Number(v).toFixed(Math.min(dec, 6));
+const shortName = series => { const p = series.split('/'); return p[2] || series; };
+
+function switchView(tab) {
+  for (const b of document.querySelectorAll('.shell-nav button')) b.classList.toggle('on', b.dataset.tab === tab);
+  $('view-live').style.display = tab === 'live' ? '' : 'none';
+  $('view-analysis').style.display = tab === 'analysis' ? '' : 'none';
+  $('view-anoms').style.display = tab === 'anoms' ? '' : 'none';
+  const t = { live:['实时总览','订阅 veglia/# 的遥测流'], analysis:['分析结果','分析端模型摘要与拟合指标'], anoms:['异常事件','分析端回发的异常检测结果'] };
+  $('stageTitle').textContent = t[tab][0]; $('stageSub').textContent = t[tab][1];
+}
+for (const b of document.querySelectorAll('.shell-nav button')) b.addEventListener('click', () => switchView(b.dataset.tab));
+
+// ---------- 实时 tile ----------
+const XICON='<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M8 8l16 16M24 8L8 24"/></svg>';
+function saveHidden(){ try { localStorage.setItem('veglia-hidden-sub-live', JSON.stringify([...S.hiddenLive])); localStorage.setItem('veglia-hidden-sub-an', JSON.stringify([...S.hiddenAn])); } catch(e) {} }
+function hideLive(x){ S.hiddenLive.add(x); saveHidden(); const c=S.cards.get(x); if(c) c.el.style.display='none'; renderHiddenNote(); }
+function restoreLive(x){ S.hiddenLive.delete(x); saveHidden(); const c=S.cards.get(x); if(c) c.el.style.display=''; renderHiddenNote(); }
+function hideAn(x){ S.hiddenAn.add(x); saveHidden(); const c=S.ancards.get(x); if(c) c.el.style.display='none'; renderHiddenNote(); }
+function restoreAn(x){ S.hiddenAn.delete(x); saveHidden(); const c=S.ancards.get(x); if(c) c.el.style.display=''; renderHiddenNote(); }
+function renderHiddenNote(){
+  const grid=$('liveGrid'); let note=document.getElementById('hiddenNote');
+  const ids=[...S.hiddenLive].filter(x => S.cards.has(x));
+  if(!ids.length){ if(note) note.remove(); return; }
+  if(!note){ note=document.createElement('div'); note.id='hiddenNote'; note.className='hidden-note'; grid.appendChild(note); }
+  note.innerHTML = `已隐藏 ${ids.length} 个序列：` + ids.map(x => `<button class="chip-restore" data-id="${esc(x)}">${esc(shortName(x))} ${XICON}</button>`).join(' ');
+  note.querySelectorAll('.chip-restore').forEach(b => b.addEventListener('click', () => restoreLive(b.dataset.id)));
+}
+function ensureLiveTile(series, meta={}) {
+  let card = S.cards.get(series);
+  if (card) {
+    if (meta.label) {
+      card.el.querySelector('.tile-name b').textContent = meta.label || shortName(series);
+      card.el.querySelector('.tile-unit').textContent = meta.unit || '';
+      card.el.querySelector('.tag').textContent = meta.type === 'bool' ? '开关' : '遥测';
+      card.bool = meta.type === 'bool';
+    }
+    return card;
+  }
+  const el = document.createElement('div'); el.className = 'tile';
+  el.innerHTML = `<div class="tile-head"><div class="tile-name"><b>${esc(meta.label || shortName(series))}</b><span class="id">${esc(series)}</span></div>
+      <button class="tile-x" title="隐藏此卡片（不影响数据）" aria-label="隐藏"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M8 8l16 16M24 8L8 24"/></svg></button><div class="tile-head-actions"><span class="tag blue">${meta.type==='bool'?'开关':'遥测'}</span></div></div>
+    <div><span class="tile-val">—</span><span class="tile-unit">${esc(meta.unit||'')}</span></div><div class="spark"></div>
+    <div class="rate-line">速率 — msg/s</div>`;
+  $('liveGrid').appendChild(el); $('liveEmpty').style.display = 'none';
+  const chart = echarts.init(el.querySelector('.spark'), null, { renderer:'canvas' });
+  chart.setOption(sparkOption());
+  el.querySelector('.tile-x').addEventListener('click', e => { e.stopPropagation(); hideLive(series); });
+  if (S.hiddenLive.has(series)) el.style.display = 'none';
+  card = { el, chart, val:el.querySelector('.tile-val'), rate:el.querySelector('.rate-line'), data:[], bool: meta.type==='bool' };
+  S.cards.set(series, card);
+  return card;
+}
+function sparkOption() {
+  const C = chartColors();
+  return { animation:false, grid:{left:2,right:2,top:4,bottom:2},
+    tooltip:{ trigger:'axis', backgroundColor:C.tipBg, borderColor:C.tipBorder, borderWidth:1, textStyle:{color:C.tipText,fontSize:12},
+      extraCssText:'border-radius:0', formatter: p => `${fmtTs(p[0].value[0])}<br/><b>${fmtVal(p[0].value[1])}</b>`},
+    xAxis:{type:'time', show:false, min:'dataMin', max:'dataMax'},
+    yAxis:{type:'value', scale:true, show:false},
+    series:[{type:'line', showSymbol:false, smooth:0.25, lineStyle:{width:1.5, color:C.accent},
+      areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:C.area},{offset:1,color:'rgba(0,0,0,0)'}])}, data:[]}] };
+}
+function pushPoints(batch) {
+  for (const [series, pts] of Object.entries(batch)) {
+    if (!pts.length) continue;
+    const card = S.cards.get(series); if (!card) continue;
+    for (const p of pts) card.data.push([p.t*1000, p.v]);
+    if (card.data.length > 300) card.data.splice(0, card.data.length - 300);
+    const last = pts[pts.length-1];
+    card.val.textContent = card.bool ? (last.v ? 'ON' : 'OFF') : fmtVal(last.v);
+    card.val.classList.add('flash'); setTimeout(()=>card.val.classList.remove('flash'), 300);
+  }
+  scheduleFlush();
+}
+let flushT = 0;
+function scheduleFlush(){ if (!flushT) flushT = setTimeout(flushCharts, 220); }
+function flushCharts(){ flushT = 0; for (const c of S.cards.values()) c.chart.setOption({ series:[{data:c.data}] }); }
+
+// ---------- 分析结果 ----------
+function ensureAnTile(series) {
+  let card = S.ancards.get(series);
+  if (card) return card;
+  const el = document.createElement('div'); el.className = 'tile';
+  el.innerHTML = `<div class="tile-head"><div class="tile-name"><b>${esc(shortName(series))}</b><span class="id">${esc(series)}</span></div>
+      <button class="tile-x" title="隐藏此卡片" aria-label="隐藏"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M8 8l16 16M24 8L8 24"/></svg></button><div class="tile-head-actions"><span class="tag violet">模型</span></div></div>
+    <div class="model-line" data-model>等待分析端模型…</div>`;
+  $('anGrid').appendChild(el); $('anEmpty').style.display = 'none';
+  el.querySelector('.tile-x').addEventListener('click', e => { e.stopPropagation(); hideAn(series); });
+  if (S.hiddenAn.has(series)) el.style.display = 'none';
+  card = { el, modelEl:el.querySelector('[data-model]'), tag:el.querySelector('.tag') };
+  S.ancards.set(series, card);
+  return card;
+}
+function applyModel(series, m) {
+  const card = ensureAnTile(series);
+  if (!m || typeof m !== 'object') return;
+  if (m.state !== 'ok') { card.modelEl.innerHTML = `<span style="color:var(--text-3)">采集中（${m.n ?? '—'} 点）…</span>`; return; }
+  const per = (m.periods||[]).map(p => `${fmtVal(p.period, p.period < 100 ? 2 : 1)}s`).join(' + ') || '无';
+  const r2c = m.r2 >= 0.9 ? 'var(--ok-text)' : m.r2 >= 0.6 ? 'var(--blue)' : 'var(--warn-text)';
+  card.modelEl.innerHTML = `R² <b style="color:${r2c}">${fmtVal(m.r2,4)}</b> · σ ${fmtVal(m.sigma,3)} · 周期 ${per}
+    · 趋势 ${fmtVal(m.trend_per_hour,2)}/h · AR(1) φ ${fmtVal(m.phi,2)} · 预测 ${(m.horizon_s/60).toFixed(1)} min`;
+  if (m.r2 >= 0.8) { card.tag.textContent = '高拟合'; card.tag.className = 'tag ok'; }
+  else if (m.r2 >= 0.5) { card.tag.textContent = '中等拟合'; card.tag.className = 'tag violet'; }
+  else { card.tag.textContent = '弱结构'; card.tag.className = 'tag warn'; }
+}
+
+// ---------- 设备 / 日志 / 异常 ----------
+function renderDevices(devices) {
+  const box = $('devList');
+  if (!devices || !devices.length) { box.innerHTML = '<div class="hintline">等待设备上报…</div>'; return; }
+  box.innerHTML = devices.map(d => {
+    const st = d.status || {}; const on = st.online !== false;
+    return `<div class="dev ${on?'on':''}"><span class="d-sq"></span>
+      <div><div class="d-name">${esc(st.device || d.key)}</div><div class="d-sub">${esc(st.region||'')} · ${esc(st.mode||'')} · ${st.metrics??'—'} 指标</div></div>
+      <div class="d-meta">${on ? '在线' : '离线'}</div></div>`;
+  }).join('');
+}
+function renderLog(entries) {
+  const ul = $('logList');
+  ul.innerHTML = entries.map(e => `<li><time>${fmtTs(e.t)}</time><span class="tp">${esc((e.topic||'').replace(/^veglia\//,''))}</span><span class="vl">${fmtVal(e.value??0)}</span></li>`).join('');
+  while (ul.children.length > 40) ul.lastChild.remove();
+}
+function renderLogLatest(entry) {
+  if (!entry) return;
+  const ul = $('logList');
+  const li = document.createElement('li');
+  li.innerHTML = `<time>${fmtTs(entry.t)}</time><span class="tp">${esc((entry.topic||'').replace(/^veglia\//,''))}</span><span class="vl">${fmtVal(entry.value??0)}</span>`;
+  ul.prepend(li); while (ul.children.length > 40) ul.lastChild.remove();
+}
+function addAnomaly(a) { S.anomalies.unshift(a); if (S.anomalies.length > 200) S.anomalies.pop(); renderAnoms(); }
+function renderAnoms() {
+  const tb = $('anomBody');
+  if (!S.anomalies.length) { tb.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:30px;color:var(--text-3);font-family:var(--font)">暂无异常</td></tr>'; return; }
+  tb.innerHTML = S.anomalies.slice(0, 100).map(a => `<tr><td>${new Date((a.ts||0)*1000).toLocaleTimeString()}</td><td>${esc(a.series||'')}</td>
+    <td><span class="badge ${esc(a.kind)}">${esc(a.kind)}</span></td><td>${fmtValFull(a.value??0)}</td><td>${fmtValFull(a.expected??0)}</td><td>${a.z ?? '—'}</td></tr>`).join('');
+}
+
+// ---------- WS ----------
+function connectWS() {
+  const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'); S.ws = ws;
+  ws.onmessage = e => { const m = JSON.parse(e.data);
+    if (m.type === 'hello') { applyState(m); }
+    else if (m.type === 'sample') pushPoints(m.points||{});
+    else if (m.type === 'model') applyModel(m.series, m.data);
+    else if (m.type === 'anomaly') addAnomaly({...(m.data||{}), series:m.series});
+    else if (m.type === 'log') renderLogLatest(m.entry);
+    else if (m.type === 'device') api('/api/state').then(applyState).catch(()=>{});
+    else if (m.type === 'analyzer_health') { const h = m.health||{};
+      $('hAnalyzer').textContent = h.online ? `在线 · ${h.series??'—'} 序列` : '离线';
+      $('hAnalyzer').className = h.online ? 'good' : 'bad'; }
+  };
+  ws.onclose = () => setTimeout(connectWS, 1500);
+  ws.onerror = () => ws.close();
+}
+function applyState(st) {
+  for (const s of st.series||[]) {
+    const card = ensureLiveTile(s.series, s);
+    if (s.model) applyModel(s.series, s.model);
+    card.rate.textContent = `速率 ${s.rate_per_min ?? 0} msg/min`;
+  }
+  renderDevices(st.devices);
+  if (st.health) { const h = st.health;
+    $('hAnalyzer').textContent = h.online ? `在线 · ${h.series ?? '—'} 序列` : '离线';
+    $('hAnalyzer').className = h.online ? 'good' : 'bad';
+  }
+  if (st.counters) {
+    if (S.counters && S._snapAt) {
+      const dt = (Date.now() - S._snapAt) / 1000;
+      const dv = (st.counters.ingest_total||0) - (S.counters.ingest_total||0);
+      if (dt > 0.5 && dv >= 0) { S._gRate = Math.round(dv / dt * 60); $('kRate').textContent = S._gRate.toLocaleString(); }
+    }
+    S.counters = st.counters; S._snapAt = Date.now();
+    $('kTotal').textContent = (st.counters.ingest_total||0).toLocaleString();
+    $('kUptime').textContent = fmtUptime(st.counters.uptime_s||0);
+  }
+  $('kSeries').textContent = (st.series||[]).length;
+}
+
+// ---------- 启动 ----------
+syncTheme();
+(async () => {
+  try {
+    const st = await api('/api/state'); applyState(st);
+    const log = await api('/api/log?limit=40'); renderLog(log.log||[]);
+    for (const s of (st.series||[])) {
+      const h = await api(`/api/series/${encodeURIComponent(s.series)}/history?limit=300`).catch(()=>null);
+      if (h && h.points && h.points.length) pushPoints({[s.series]: h.points});
+    }
+  } catch (e) { $('liveEmpty').innerHTML = `<b>无法连接订阅端 API</b>${esc(e.message)}`; }
+  connectWS();
+})();
+setInterval(() => {
+  if (S.counters && S._snapAt) {
+    $('kUptime').textContent = fmtUptime(S.counters.uptime_s + (Date.now() - S._snapAt) / 1000);
+    if (S._gRate !== undefined) $('kRate').textContent = S._gRate.toLocaleString();
+  }
+  api('/api/state').then(applyState).catch(()=>{});
+  api('/api/health').then(h => {
+    $('hBroker').textContent = h.broker || '—';
+    $('hSub').textContent = h.connected ? '已连接' : '重连中…';
+    $('hSub').className = h.connected ? 'good' : 'bad';
+    const pill = $('connPill'); pill.classList.toggle('ok', h.connected); pill.classList.toggle('err', !h.connected);
+    $('connText').textContent = h.connected ? 'MQTT 已连接' : 'MQTT 重连中…';
+    if (h.version) $('hVer').textContent = 'v' + h.version;
+  }).catch(()=>{});
+}, 2000);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Veglia · MQTT5 发布端</title>
+<script src="echarts.min.js"></script>
+<style>
+:root{
+  --bg:#070b14;--panel:rgba(255,255,255,.045);--panel2:rgba(255,255,255,.08);--line:rgba(255,255,255,.09);
+  --text:#e6edf7;--muted:#8b98b3;--accent:#22d3ee;--accent2:#818cf8;--ok:#34d399;--warn:#fbbf24;--err:#f87171;
+  --radius:16px;--font:"SF Pro Display","PingFang SC","Helvetica Neue",system-ui,-apple-system,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;font-family:var(--font);color:var(--text);background:var(--bg);overflow-x:hidden;font-size:14px}
+.bg-orbs{position:fixed;inset:0;z-index:-1;overflow:hidden;
+  background:radial-gradient(1200px 600px at 10% -10%,rgba(34,211,238,.16),transparent 60%),
+             radial-gradient(900px 500px at 95% 5%,rgba(129,140,248,.18),transparent 60%),
+             radial-gradient(900px 600px at 50% 110%,rgba(52,211,153,.10),transparent 60%),
+             linear-gradient(180deg,#070b14,#0a1020 60%,#070b14)}
+.orb{position:absolute;border-radius:50%;filter:blur(90px);opacity:.35;animation:float 20s ease-in-out infinite}
+.o1{width:420px;height:420px;background:#22d3ee;top:-120px;left:-80px}
+.o2{width:380px;height:380px;background:#818cf8;top:20%;right:-140px;animation-delay:-7s}
+.o3{width:300px;height:300px;background:#34d399;bottom:-100px;left:40%;animation-delay:-13s}
+@keyframes float{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(28px) scale(1.08)}}
+
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:24px;padding:14px 28px;
+  background:rgba(7,11,20,.65);backdrop-filter:blur(18px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:12px}
+.logo{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font-size:20px;
+  background:linear-gradient(135deg,var(--accent),var(--accent2));box-shadow:0 8px 30px rgba(34,211,238,.35)}
+.title{font-weight:700;font-size:17px;letter-spacing:.01em}
+.title span{color:var(--accent);font-weight:600}
+.sub{color:var(--muted);font-size:12px;margin-top:2px}
+.kpis{display:flex;gap:26px;margin-left:auto}
+.kpi{display:flex;flex-direction:column;align-items:flex-end;min-width:70px}
+.k-label{font-size:11px;color:var(--muted);letter-spacing:.08em;text-transform:uppercase}
+.k-val{font-size:19px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.2}
+.k-unit{font-size:11px;color:var(--muted)}
+.conn{display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;background:var(--panel);
+  border:1px solid var(--line);font-size:13px;white-space:nowrap}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 0 rgba(251,191,36,.5);animation:pulse 1.6s infinite}
+.conn.ok .dot{background:var(--ok);box-shadow:0 0 0 0 rgba(52,211,153,.5)}
+.conn.err .dot{background:var(--err);box-shadow:0 0 0 0 rgba(248,113,113,.5)}
+.conn.ok{color:var(--ok)}.conn.err{color:var(--err)}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,255,255,.25)}70%{box-shadow:0 0 0 9px rgba(255,255,255,0)}100%{box-shadow:0 0 0 0 rgba(255,255,255,0)}}
+
+.layout{display:grid;grid-template-columns:340px 1fr;gap:20px;padding:20px 28px 40px;max-width:1700px;margin:0 auto}
+.side{display:flex;flex-direction:column;gap:16px;position:sticky;top:84px;align-self:start;max-height:calc(100vh - 104px);overflow:auto;padding-right:2px}
+.card{background:linear-gradient(160deg,rgba(255,255,255,.065),rgba(255,255,255,.025));border:1px solid var(--line);
+  border-radius:var(--radius);padding:16px 18px;backdrop-filter:blur(14px);box-shadow:0 10px 40px rgba(0,0,0,.35)}
+.card h3{margin:0 0 12px;font-size:13px;letter-spacing:.1em;color:var(--muted);text-transform:uppercase;font-weight:600}
+label{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--muted);margin-bottom:10px;flex:1}
+input[type=text],input[type=number],select{background:rgba(0,0,0,.3);border:1px solid var(--line);color:var(--text);
+  border-radius:10px;padding:8px 10px;font-size:13px;font-family:inherit;outline:none;transition:border-color .2s,box-shadow .2s;width:100%}
+input:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(34,211,238,.18)}
+.row{display:flex;gap:10px;align-items:center}
+.row.between{justify-content:space-between}
+.btn{background:var(--panel2);border:1px solid var(--line);color:var(--text);padding:9px 14px;border-radius:11px;font-size:13px;
+  font-weight:600;cursor:pointer;transition:transform .15s,background .2s,box-shadow .2s;font-family:inherit;white-space:nowrap}
+.btn:hover{background:rgba(255,255,255,.13);transform:translateY(-1px)}
+.btn:active{transform:translateY(0)}
+.btn.primary{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#06121a;border:none;box-shadow:0 8px 26px rgba(34,211,238,.35)}
+.btn.primary:hover{box-shadow:0 10px 32px rgba(34,211,238,.5)}
+.btn.ghost{background:transparent}
+.btn.small{padding:6px 10px;font-size:12px;border-radius:9px}
+.btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.muted{color:var(--muted);font-size:12px}
+.modes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.mode{text-align:left;padding:12px;border-radius:13px;border:1px solid var(--line);background:rgba(0,0,0,.25);color:var(--text);
+  cursor:pointer;font-family:inherit;transition:all .25s}
+.mode .m-ico{font-size:20px;margin-bottom:6px}
+.mode .m-title{font-weight:700;font-size:13px}
+.mode .m-desc{font-size:11px;color:var(--muted);margin-top:3px;line-height:1.4}
+.mode:hover{background:rgba(255,255,255,.07)}
+.mode.active{border-color:var(--accent);background:linear-gradient(160deg,rgba(34,211,238,.18),rgba(129,140,248,.08));box-shadow:0 0 0 1px rgba(34,211,238,.25) inset}
+.mode.active .m-title{color:var(--accent)}
+.slider{display:block}
+.slider b{color:var(--accent);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{-webkit-appearance:none;width:100%;height:4px;border-radius:4px;background:rgba(255,255,255,.14);outline:none;margin:10px 0 4px}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:var(--accent);box-shadow:0 0 12px rgba(34,211,238,.6);cursor:pointer}
+.check{flex-direction:row;align-items:center;gap:8px;font-size:13px;color:var(--text)}
+.check input{width:auto}
+.progress{height:6px;border-radius:6px;background:rgba(255,255,255,.1);overflow:hidden;margin:8px 0}
+.progress div{height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:6px;transition:width .4s}
+.events{list-style:none;margin:0;padding:0;max-height:150px;overflow:auto;font-size:12px}
+.events li{padding:5px 0;border-bottom:1px dashed rgba(255,255,255,.06);display:flex;gap:8px;color:var(--muted)}
+.events li b{color:var(--text);font-weight:600}
+.events li.err b{color:var(--err)}
+.events li.ok b{color:var(--ok)}
+.events time{font-variant-numeric:tabular-nums;opacity:.7;min-width:56px}
+
+.content{min-width:0}
+.tabs{display:inline-flex;gap:4px;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:12px;margin-bottom:16px}
+.tab{background:transparent;border:none;color:var(--muted);padding:8px 18px;border-radius:9px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;transition:all .2s}
+.tab.active{background:rgba(255,255,255,.1);color:var(--text)}
+.tabpane{display:none;animation:fade .35s ease}
+.tabpane.active{display:block}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px}
+.live{padding:14px 16px 8px;position:relative;overflow:hidden}
+.live::before{content:"";position:absolute;inset:-1px;border-radius:var(--radius);padding:1px;background:linear-gradient(135deg,rgba(34,211,238,.5),transparent 40%,transparent 60%,rgba(129,140,248,.4));-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none;opacity:.6}
+.live-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.live-name{font-size:12px;color:var(--muted)}
+.live-name b{display:block;color:var(--text);font-size:14px;font-weight:700}
+.live-val{font-size:32px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.02em;line-height:1.1;background:linear-gradient(90deg,#fff,var(--accent));-webkit-background-clip:text;background-clip:text;color:transparent;transition:transform .2s}
+.live-val.bump{transform:scale(1.05)}
+.live-unit{font-size:12px;color:var(--muted);font-weight:500;margin-left:4px;-webkit-text-fill-color:var(--muted)}
+.tag{display:inline-block;font-size:10px;padding:3px 8px;border-radius:999px;background:rgba(129,140,248,.18);color:#c7d2fe;border:1px solid rgba(129,140,248,.3);letter-spacing:.03em}
+.tag.s{background:rgba(52,211,153,.15);color:#a7f3d0;border-color:rgba(52,211,153,.3)}
+.chart{height:110px;margin-top:4px}
+.empty{padding:60px 20px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:var(--radius);font-size:14px}
+.empty b{display:block;font-size:18px;color:var(--text);margin-bottom:6px}
+
+.catalog-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+.catalog{display:grid;grid-template-columns:1fr 320px;gap:16px;align-items:start}
+.cat{margin-bottom:12px}
+.cat-head{display:flex;align-items:center;gap:10px;padding:12px 16px;cursor:pointer;user-select:none}
+.cat-head .chev{transition:transform .25s;color:var(--muted)}
+.cat.open .cat-head .chev{transform:rotate(90deg)}
+.cat-head b{font-size:14px}
+.cat-head .cnt{font-size:11px;color:var(--muted);background:rgba(255,255,255,.06);padding:2px 8px;border-radius:999px}
+.cat-head .cnt.has{color:var(--accent);background:rgba(34,211,238,.12)}
+.cat-body{display:none;padding:0 16px 14px;flex-wrap:wrap;gap:8px}
+.cat.open .cat-body{display:flex}
+.chip{position:relative;display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border-radius:11px;border:1px solid var(--line);
+  background:rgba(0,0,0,.25);color:var(--muted);font-size:12px;cursor:pointer;transition:all .2s;font-family:inherit}
+.chip small{opacity:.7}
+.chip:hover{border-color:rgba(255,255,255,.25);color:var(--text)}
+.chip.on{background:linear-gradient(135deg,rgba(34,211,238,.22),rgba(129,140,248,.18));border-color:rgba(34,211,238,.5);color:var(--text)}
+.chip.editing{box-shadow:0 0 0 2px rgba(251,191,36,.6);border-color:var(--warn)}
+.chip .gear{opacity:.55;font-size:11px}
+.chip .gear:hover{opacity:1}
+.editor{position:sticky;top:84px}
+.editor h4{margin:0 0 4px;font-size:16px}
+.editor .meta{font-size:12px;color:var(--muted);margin-bottom:12px}
+.param{margin-bottom:8px}
+.param .pl{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:2px}
+.param .pl b{color:var(--text);font-variant-numeric:tabular-nums}
+.applybar{position:sticky;bottom:14px;display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:14px;
+  background:rgba(10,16,32,.85);border:1px solid var(--line);backdrop-filter:blur(16px);margin-top:10px;box-shadow:0 10px 40px rgba(0,0,0,.5)}
+.applybar span{margin-right:auto;color:var(--muted);font-size:13px}
+.applybar span b{color:var(--accent)}
+.hint{font-size:12px;color:var(--muted);line-height:1.6;margin-top:10px}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-thumb{background:rgba(255,255,255,.12);border-radius:8px}
+@media (max-width:1100px){.layout{grid-template-columns:1fr}.side{position:static;max-height:none}.catalog{grid-template-columns:1fr}.editor{position:static}.kpis{display:none}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="bg-orbs"><div class="orb o1"></div><div class="orb o2"></div><div class="orb o3"></div></div>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">⚡</div>
+    <div><div class="title">Veglia <span>发布端</span></div><div class="sub">MQTT 5 · C / mongoose / webview</div></div>
+  </div>
+  <div class="kpis">
+    <div class="kpi"><span class="k-label">Broker</span><span class="k-val" id="kBroker" style="font-size:13px">—</span></div>
+    <div class="kpi"><span class="k-label">速率</span><span class="k-val"><span id="kRate">0.0</span> <span class="k-unit">msg/s</span></span></div>
+    <div class="kpi"><span class="k-label">已发送</span><span class="k-val" id="kSent">0</span></div>
+    <div class="kpi"><span class="k-label">运行时长</span><span class="k-val" id="kUptime">0s</span></div>
+  </div>
+  <div class="conn" id="connPill"><span class="dot"></span><span id="connText">连接中…</span></div>
+</header>
+
+<main class="layout">
+  <aside class="side">
+    <section class="card">
+      <h3>连接与身份</h3>
+      <label>Broker URL<input id="inBroker" type="text" spellcheck="false"></label>
+      <div class="row"><label>区域<input id="inRegion" type="text"></label><label>设备<input id="inDevice" type="text"></label></div>
+      <div class="row"><label>采样周期 ms<input id="inTick" type="number" min="100" max="60000" step="100"></label><label>QoS<select id="inQos"><option>0</option><option selected>1</option><option>2</option></select></label></div>
+      <button class="btn" id="btnApplyConn" style="width:100%">应用连接设置</button>
+    </section>
+
+    <section class="card">
+      <h3>运行模式</h3>
+      <div class="modes">
+        <button class="mode active" id="modeGenerate"><div class="m-ico">✨</div><div class="m-title">生成模式</div><div class="m-desc">10 种算法 × 70 项指标任意组合</div></button>
+        <button class="mode" id="modeSample"><div class="m-ico">📂</div><div class="m-title">样本模式</div><div class="m-desc">回放 examples/ 真实气象数据</div></button>
+      </div>
+      <div class="row">
+        <button class="btn primary" id="btnStart" style="flex:1">▶ 开始发布</button>
+        <button class="btn ghost" id="btnStop">■ 停止</button>
+      </div>
+    </section>
+
+    <section class="card" id="sampleCard">
+      <h3>样本回放</h3>
+      <div id="sampleInfo" class="muted" style="margin-bottom:10px">未加载</div>
+      <label class="slider">回放倍速 <b id="vSpeed">1.0×</b><input id="inSpeed" type="range" min="0.1" max="50" step="0.1" value="1"></label>
+      <label class="check"><input id="inLoop" type="checkbox" checked> 循环回放</label>
+      <div class="progress"><div id="sampleProg"></div></div>
+      <div class="row between"><span class="muted" id="sampleIdx">0 / 0</span><button class="btn small" id="btnRestart">↻ 从头回放</button></div>
+    </section>
+
+    <section class="card">
+      <h3>事件</h3>
+      <ul class="events" id="events"></ul>
+    </section>
+  </aside>
+
+  <section class="content">
+    <nav class="tabs"><button class="tab active" data-tab="live">实时预览</button><button class="tab" data-tab="catalog">数据与算法</button></nav>
+
+    <div id="tab-live" class="tabpane active">
+      <div id="liveEmpty" class="empty"><b>等待数据</b>点击左侧「开始发布」，或在「数据与算法」中选择指标</div>
+      <div id="liveGrid" class="grid"></div>
+    </div>
+
+    <div id="tab-catalog" class="tabpane">
+      <div class="catalog-head">
+        <div class="row"><span class="muted">预设方案</span>
+          <select id="presetSel" style="max-width:260px">
+            <option value="">— 选择预设 —</option>
+            <option value="weather">环境气象站（10 项）</option>
+            <option value="power">电力监测（6 项）</option>
+            <option value="machine">设备工况（7 项）</option>
+            <option value="human">人体健康（5 项）</option>
+            <option value="all">全部开启（70 项 · 压力测试）</option>
+          </select>
+        </div>
+        <div class="row">
+          <button class="btn small" id="btnSelectAll">全选</button>
+          <button class="btn small" id="btnClear">清空</button>
+          <button class="btn small" id="btnRandomize">🎲 随机算法</button>
+        </div>
+      </div>
+      <div class="catalog">
+        <div id="catalogList"></div>
+        <div class="card editor" id="editor">
+          <h4>指标编辑器</h4>
+          <div class="meta" id="edMeta">在左侧点击 ⚙ 选择一个指标进行编辑</div>
+          <div id="edBody"></div>
+        </div>
+      </div>
+      <div class="applybar">
+        <span>已选 <b id="selCount">0</b> 项 · 发布速率 ≈ <b id="estRate">0</b> msg/s</span>
+        <button class="btn" id="btnApplyMetrics">仅应用配置</button>
+        <button class="btn primary" id="btnApplyRun">应用并开始发布</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+const $ = id => document.getElementById(id);
+const S = { config:null, catalog:null, status:null, ws:null, charts:new Map(), cards:new Map(), sel:new Map(), editing:null, tickBuf:{}, raf:0, lastFlush:0 };
+
+// ---------- ECharts 主题 ----------
+const ACCENT = '#22d3ee', ACCENT2 = '#818cf8';
+const chartTheme = { color:[ACCENT,'#818cf8','#34d399','#fbbf24','#f472b6','#60a5fa','#fb923c','#a3e635','#22d3ee','#c084fc'] };
+echarts.registerTheme('veglia', chartTheme);
+const axisStyle = { axisLine:{lineStyle:{color:'rgba(255,255,255,.12)'}}, axisTick:{show:false}, axisLabel:{color:'#8b98b3',fontSize:10}, splitLine:{lineStyle:{color:'rgba(255,255,255,.05)'}} };
+const tooltipStyle = { backgroundColor:'rgba(10,16,32,.95)', borderColor:'rgba(255,255,255,.12)', textStyle:{color:'#e6edf7',fontSize:12}, extraCssText:'backdrop-filter:blur(10px);border-radius:10px' };
+
+// ---------- 工具 ----------
+const fmtUptime = s => s < 60 ? `${s.toFixed(0)}s` : s < 3600 ? `${Math.floor(s/60)}m${String(Math.floor(s%60)).padStart(2,'0')}s` : `${Math.floor(s/3600)}h${String(Math.floor(s%3600/60)).padStart(2,'0')}m`;
+const fmtTs = t => { const d = new Date(t*1000); return d.toTimeString().slice(0,8); };
+const fmtVal = (v, dec) => typeof v === 'boolean' ? (v ? 'ON' : 'OFF') : (dec === 0 ? Math.round(v).toString() : Number(v).toFixed(Math.min(dec ?? 2, 6)));
+const api = async (method, path, body) => { const r = await fetch(path, { method, headers:{'Content-Type':'application/json'}, body: body ? JSON.stringify(body) : undefined }); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j; };
+const addEvent = (text, kind='') => { const ul = $('events'); const li = document.createElement('li'); li.className = kind; li.innerHTML = `<time>${new Date().toTimeString().slice(0,8)}</time><b>${kind==='err'?'错误':kind==='ok'?'成功':'信息'}</b><span>${text}</span>`; ul.prepend(li); while (ul.children.length > 30) ul.lastChild.remove(); };
+
+// ---------- 配置 / 状态渲染 ----------
+function renderConfig() {
+  const c = S.config; if (!c) return;
+  $('inBroker').value = c.broker.url; $('inRegion').value = c.identity.region; $('inDevice').value = c.identity.device;
+  $('inTick').value = c.tick_ms; $('inQos').value = String(c.broker.qos);
+  $('kBroker').textContent = c.broker.url.replace(/^mqtt:\/\//,'');
+  $('modeGenerate').classList.toggle('active', c.mode === 'generate');
+  $('modeSample').classList.toggle('active', c.mode === 'sample');
+  const st = c.sample;
+  if (st.loaded) {
+    const a = new Date(st.start_ts*1000), b = new Date(st.end_ts*1000);
+    $('sampleInfo').innerHTML = `已加载 <b>${st.rows.toLocaleString()}</b> 个时间点<br>${a.toISOString().slice(0,10)} → ${b.toISOString().slice(0,10)} · 温度 / 湿度 / 气压`;
+  } else $('sampleInfo').textContent = st.error || '未加载';
+  $('inSpeed').value = st.speed; $('vSpeed').textContent = Number(st.speed).toFixed(1)+'×'; $('inLoop').checked = st.loop;
+  renderSampleProgress();
+  rebuildLiveCards();
+}
+function renderStatus() {
+  const s = S.status; if (!s) return;
+  const pill = $('connPill'); pill.classList.toggle('ok', s.connected); pill.classList.toggle('err', !s.connected);
+  $('connText').textContent = s.connected ? 'Broker 已连接' : (s.last_error ? '连接异常' : '连接中…');
+  $('kRate').textContent = (s.msg_per_sec||0).toFixed(1); $('kSent').textContent = (s.sent||0).toLocaleString(); $('kUptime').textContent = fmtUptime(s.uptime_s||0);
+  $('btnStart').innerHTML = s.running ? '↻ 重新开始' : '▶ 开始发布';
+  renderSampleProgress();
+}
+function renderSampleProgress() {
+  const c = S.config, s = S.status; if (!c || !c.sample.loaded) return;
+  const idx = s ? s.sample_index : c.sample.index, rows = c.sample.rows;
+  $('sampleProg').style.width = (idx/rows*100).toFixed(2)+'%';
+  $('sampleIdx').textContent = `${idx.toLocaleString()} / ${rows.toLocaleString()}`;
+}
+function applyConfig(cfg) { S.config = cfg; renderConfig(); }
+
+// ---------- 实时卡片 ----------
+const metricInfo = id => { if (!S.catalog) return null; for (const c of S.catalog.categories) for (const m of c.metrics) if (m.id === id) return m; return null; };
+function activeMetricIds() {
+  const c = S.config; if (!c) return [];
+  if (c.mode === 'sample') return c.sample.metrics;
+  return c.generation.metrics.filter(m => m.enabled).map(m => m.id);
+}
+function rebuildLiveCards() {
+  const grid = $('liveGrid'); const ids = activeMetricIds();
+  $('liveEmpty').style.display = ids.length ? 'none' : 'block';
+  const wanted = new Set(ids);
+  for (const [id, card] of S.cards) if (!wanted.has(id)) { card.chart.dispose(); card.el.remove(); S.cards.delete(id); }
+  for (const id of ids) if (!S.cards.has(id)) S.cards.set(id, makeCard(id));
+  for (const [id, card] of S.cards) { const m = S.config.generation.metrics.find(x => x.id === id); card.tag.textContent = S.config.mode === 'sample' ? '样本回放' : (m ? m.pattern : ''); }
+}
+// 仅当服务端指标表与本地选择不同步时才重建（避免冲掉未保存的编辑）
+function syncSelection() {
+  const server = S.config.generation.metrics.map(m => ({ id:m.id, enabled:!!m.enabled, pattern:m.pattern, params:m.params }));
+  const local = [...S.sel.entries()].map(([id, s]) => ({ id, enabled:!!s.enabled, pattern:s.pattern, params:s.params }));
+  if (JSON.stringify(server) !== JSON.stringify(local)) buildSelection();
+}
+function makeCard(id) {
+  const meta = metricInfo(id) || { label:id, unit:'', dec:2 };
+  const el = document.createElement('div'); el.className = 'card live';
+  el.innerHTML = `<div class="live-head"><div class="live-name"><b>${meta.label}</b><span class="muted">${id}</span></div><span class="tag s" style="align-self:flex-start"></span></div>
+    <div><span class="live-val">—</span><span class="live-unit">${meta.unit||''}</span></div><div class="chart"></div>`;
+  $('liveGrid').appendChild(el);
+  const chart = echarts.init(el.querySelector('.chart'), null, { renderer:'canvas' });
+  chart.setOption({ animation:false, grid:{left:6,right:6,top:6,bottom:4,containLabel:false}, tooltip:{...tooltipStyle, trigger:'axis', formatter: p => `${fmtTs(p[0].value[0])}<br/><b>${fmtVal(p[0].value[1], meta.dec)}</b> ${meta.unit}`},
+    xAxis:{type:'time', show:false, min:'dataMin', max:'dataMax'}, yAxis:{type:'value', scale:true, show:false, min:(v)=>Math.floor(v.min-(v.max-v.min)*0.2-1e-9), max:(v)=>Math.ceil(v.max+(v.max-v.min)*0.2+1e-9)},
+    series:[{type:'line', showSymbol:false, smooth:0.35, lineStyle:{width:2, color:ACCENT}, areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:'rgba(34,211,238,.35)'},{offset:1,color:'rgba(34,211,238,0)'}])}, data:[]}] });
+  const card = { el, chart, val:el.querySelector('.live-val'), tag:el.querySelector('.tag'), data:[], dec:meta.dec, unit:meta.unit, label:meta.label, id, bool: meta.type==='bool' };
+  return card;
+}
+function pushTick(msg) {
+  for (const id in msg.values) {
+    const card = S.cards.get(id); if (!card) continue;
+    card.data.push([msg.t*1000, msg.values[id]]);
+    if (card.data.length > 120) card.data.shift();
+    card.val.textContent = fmtVal(msg.values[id], card.dec); card.val.classList.add('bump'); setTimeout(()=>card.val.classList.remove('bump'), 180);
+  }
+  if (!S.raf) S.raf = requestAnimationFrame(flushCharts);
+}
+function flushCharts() {
+  S.raf = 0; const now = performance.now(); if (now - S.lastFlush < 220) { S.raf = requestAnimationFrame(flushCharts); return; }
+  S.lastFlush = now;
+  for (const card of S.cards.values()) card.chart.setOption({ series:[{data:card.data}] });
+  for (const c of S.charts.values()) c.resize();
+}
+window.addEventListener('resize', () => { for (const card of S.cards.values()) card.chart.resize(); });
+
+// ---------- 目录 ----------
+function buildSelection() {
+  S.sel.clear();
+  for (const m of S.config.generation.metrics) S.sel.set(m.id, { enabled:!!m.enabled, pattern:m.pattern, params:{...m.params} });
+  renderCatalog();
+}
+const PRESETS = {
+  weather: { temperature:'diurnal', humidity:'sine', pressure:'sine', light:'diurnal', co2:'diurnal', pm25:'random_walk', wind_speed:'sine', wind_dir:'sine', rainfall:'pulse', uv:'sine' },
+  power: { voltage:'constant', current:'sine', power:'sine', frequency:'constant', power_factor:'sine', energy:'ramp' },
+  machine: { vibration:'random_walk', tilt:'sine', rpm:'sine', gauge_pressure:'sine', flow:'sine', level:'triangle', fault_signal:'pulse' },
+  human: { heart_rate:'random_walk', spo2:'constant', body_temp:'constant', respiration:'sine', body_pir:'pulse' },
+};
+const PATTERNS = ['sine','square','sawtooth','triangle','diurnal','noise','random_walk','ramp','constant','pulse'];
+function renderCatalog() {
+  if (!S.catalog) return;
+  const list = $('catalogList'); list.innerHTML = '';
+  let selN = 0;
+  for (const cat of S.catalog.categories) {
+    const on = cat.metrics.filter(m => S.sel.get(m.id)?.enabled).length; selN += on;
+    const div = document.createElement('div'); div.className = 'card cat open';
+    div.innerHTML = `<div class="cat-head"><span class="chev">▸</span><b>${cat.label}</b><span class="cnt ${on?'has':''}">${on} / ${cat.metrics.length}</span>
+      <span style="margin-left:auto" class="row"><button class="btn small" data-act="all">全选</button><button class="btn small" data-act="none">清空</button></span></div>
+      <div class="cat-body">${cat.metrics.map(m => `<button class="chip ${S.sel.get(m.id)?.enabled?'on':''} ${S.editing===m.id?'editing':''}" data-id="${m.id}"><span>${m.label}<small> · ${m.id}</small></span><span class="gear" data-gear="${m.id}">⚙</span></button>`).join('')}</div>`;
+    div.querySelector('.cat-head').addEventListener('click', e => { if (e.target.closest('button')) return; div.classList.toggle('open'); });
+    div.querySelector('[data-act=all]').addEventListener('click', () => { cat.metrics.forEach(m => { const s = S.sel.get(m.id); if (s) s.enabled = true; }); renderCatalog(); });
+    div.querySelector('[data-act=none]').addEventListener('click', () => { cat.metrics.forEach(m => { const s = S.sel.get(m.id); if (s) s.enabled = false; }); renderCatalog(); });
+    for (const chip of div.querySelectorAll('.chip')) chip.addEventListener('click', e => {
+      const id = chip.dataset.id, s = S.sel.get(id); if (!s) return;
+      if (e.target.dataset.gear) { S.editing = id; renderEditor(); renderCatalog(); return; }
+      s.enabled = !s.enabled; renderCatalog();
+    });
+    list.appendChild(div);
+  }
+  $('selCount').textContent = selN;
+  const tick = S.config?.tick_ms || 1000; $('estRate').textContent = (selN * 1000 / tick).toFixed(1);
+  renderEditor();
+}
+function renderEditor() {
+  const body = $('edBody'), meta = $('edMeta'); const id = S.editing;
+  if (!id || !S.sel.has(id)) { body.innerHTML = ''; meta.textContent = '在左侧点击 ⚙ 选择一个指标进行编辑'; return; }
+  const m = metricInfo(id), s = S.sel.get(id), pat = S.catalog.patterns.find(p => p.id === s.pattern);
+  meta.innerHTML = `${m.label} · 单位 ${m.unit||'—'} · 量程 ${m.min} ~ ${m.max}`;
+  let html = `<label>生成算法<select id="edPattern">${S.catalog.patterns.map(p => `<option value="${p.id}" ${p.id===s.pattern?'selected':''}>${p.label} · ${p.id}</option>`).join('')}</select></label>
+    <div class="muted" id="edDesc" style="margin:-4px 0 10px">${pat.desc}</div><div id="edParams"></div>
+    <div class="row"><button class="btn small" id="edRandom">🎲 随机参数</button><button class="btn small" id="edReset">恢复默认</button><label class="check" style="margin:0 0 0 auto"><input type="checkbox" id="edEnabled" ${s.enabled?'checked':''}> 启用</label></div>
+    <div class="hint">参数即时保存到本地选择，点击底部「应用」后由发布端重新装载并重置随机状态。</div>`;
+  body.innerHTML = html;
+  $('edPattern').addEventListener('change', e => { s.pattern = e.target.value; const np = S.catalog.patterns.find(p => p.id === s.pattern); const def = metricInfo(id).defaults; for (const k of np.params) if (s.params[k] === undefined) s.params[k] = def[k]; renderEditor(); renderCatalog(); });
+  $('edEnabled').addEventListener('change', e => { s.enabled = e.target.checked; renderCatalog(); });
+  $('edRandom').addEventListener('click', () => { const pr = S.catalog.patterns.find(p => p.id === s.pattern); for (const k of pr.params) { const r = m.ranges[k]; s.params[k] = r[0] + Math.random()*(r[1]-r[0]); } renderEditor(); });
+  $('edReset').addEventListener('click', () => { s.params = {...m.defaults}; renderEditor(); });
+  const pp = $('edParams');
+  for (const k of pat.params) {
+    const r = m.ranges[k], pm = S.catalog.params.find(x => x.key === k), v = s.params[k] ?? m.defaults[k];
+    const wrap = document.createElement('div'); wrap.className = 'param';
+    const isLog = pm.kind === 'log';
+    const pos = isLog ? (Math.log(Math.max(v,1e-9)) - Math.log(Math.max(r[0],1e-9))) / (Math.log(Math.max(r[1],1e-9)) - Math.log(Math.max(r[0],1e-9))) : (v - r[0]) / (r[1]-r[0]);
+    wrap.innerHTML = `<div class="pl"><span>${pm.label}${pm.unit?` (${pm.unit})`:''}</span><b>${formatParam(v)}</b></div><input type="range" min="0" max="1000" value="${Math.round(Math.min(1,Math.max(0,pos))*1000)}">`;
+    const slider = wrap.querySelector('input'), label = wrap.querySelector('b');
+    slider.addEventListener('input', () => {
+      const f = slider.value/1000; const nv = isLog ? Math.exp(Math.log(Math.max(r[0],1e-9)) + f*(Math.log(Math.max(r[1],1e-9)) - Math.log(Math.max(r[0],1e-9)))) : r[0] + f*(r[1]-r[0]);
+      s.params[k] = nv; label.textContent = formatParam(nv);
+    });
+    pp.appendChild(wrap);
+  }
+}
+const formatParam = v => Math.abs(v) >= 1000 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : Math.abs(v) >= 1 ? v.toFixed(2) : v.toPrecision(3);
+
+// ---------- 动作 ----------
+async function control(action) { try { applyConfig(await api('POST','/api/control',{action})); addEvent(`执行 ${action}`, 'ok'); } catch (e) { addEvent(e.message, 'err'); } }
+$('btnStart').addEventListener('click', () => control(S.config?.mode === 'sample' ? 'start_sample' : 'start_generate'));
+$('btnStop').addEventListener('click', () => control('stop'));
+$('modeGenerate').addEventListener('click', () => control('start_generate'));
+$('modeSample').addEventListener('click', () => control('start_sample'));
+$('btnRestart').addEventListener('click', () => control('restart_sample'));
+$('btnApplyConn').addEventListener('click', async () => { try { applyConfig(await api('PUT','/api/config',{ broker:{url:$('inBroker').value.trim(), keepalive:30, qos:+$('inQos').value}, identity:{region:$('inRegion').value.trim(), device:$('inDevice').value.trim()}, tick_ms:+$('inTick').value })); addEvent('连接设置已应用', 'ok'); } catch (e) { addEvent(e.message, 'err'); } });
+let speedT = 0;
+$('inSpeed').addEventListener('input', () => { $('vSpeed').textContent = (+$('inSpeed').value).toFixed(1)+'×'; clearTimeout(speedT); speedT = setTimeout(async () => { try { applyConfig(await api('PUT','/api/config',{ sample:{ speed:+$('inSpeed').value } })); } catch (e) { addEvent(e.message, 'err'); } }, 250); });
+$('inLoop').addEventListener('change', async () => { try { applyConfig(await api('PUT','/api/config',{ sample:{ loop:$('inLoop').checked } })); } catch (e) { addEvent(e.message, 'err'); } });
+for (const t of document.querySelectorAll('.tab')) t.addEventListener('click', () => { document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t)); document.querySelectorAll('.tabpane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + t.dataset.tab)); });
+$('btnSelectAll').addEventListener('click', () => { for (const s of S.sel.values()) s.enabled = true; renderCatalog(); });
+$('btnClear').addEventListener('click', () => { for (const s of S.sel.values()) s.enabled = false; renderCatalog(); });
+$('btnRandomize').addEventListener('click', () => { for (const [id, s] of S.sel) { if (!s.enabled) continue; s.pattern = PATTERNS[Math.floor(Math.random()*PATTERNS.length)]; const m = metricInfo(id), pr = S.catalog.patterns.find(p => p.id === s.pattern); for (const k of pr.params) { const r = m.ranges[k]; s.params[k] = r[0] + Math.random()*(r[1]-r[0]); } } renderCatalog(); addEvent('已为所有启用指标随机算法与参数'); });
+$('presetSel').addEventListener('change', () => {
+  const v = $('presetSel').value; if (!v) return;
+  for (const s of S.sel.values()) s.enabled = false;
+  if (v === 'all') { for (const [id, s] of S.sel) { s.enabled = true; s.pattern = metricInfo(id).default_pattern; s.params = {...metricInfo(id).defaults}; } }
+  else for (const [id, p] of Object.entries(PRESETS[v])) { const s = S.sel.get(id); if (s) { s.enabled = true; s.pattern = p; } }
+  renderCatalog(); addEvent(`已载入预设：${$('presetSel').selectedOptions[0].textContent}`); $('presetSel').value = '';
+});
+async function applyMetrics(run) {
+  const metrics = [...S.sel.entries()].map(([id, s]) => ({ id, enabled:!!s.enabled, pattern:s.pattern, params:s.params }));
+  try { applyConfig(await api('PUT','/api/generation/metrics',{ metrics })); addEvent(`已应用 ${metrics.filter(m=>m.enabled).length} 项指标配置`, 'ok'); if (run) await control('start_generate'); } catch (e) { addEvent(e.message, 'err'); }
+}
+$('btnApplyMetrics').addEventListener('click', () => applyMetrics(false));
+$('btnApplyRun').addEventListener('click', () => applyMetrics(true));
+
+// ---------- WebSocket ----------
+function connectWS() {
+  const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'); S.ws = ws;
+  ws.onmessage = e => { const m = JSON.parse(e.data);
+    if (m.type === 'hello') { S.catalog = S.catalog || null; applyConfig(m.config); S.status = m.status; renderStatus(); }
+    else if (m.type === 'tick') pushTick(m);
+    else if (m.type === 'status') { S.status = m.status; renderStatus(); }
+    else if (m.type === 'config') { const prevMode = S.config?.mode; applyConfig(m.config); if (S.sel.size) syncSelection(); if (prevMode && prevMode !== m.config.mode) addEvent(`模式切换为 ${m.config.mode}`); }
+  };
+  ws.onclose = () => { setTimeout(connectWS, 1500); };
+  ws.onerror = () => ws.close();
+}
+// ---------- 启动 ----------
+(async () => {
+  try { S.catalog = await api('GET','/api/catalog'); applyConfig(await api('GET','/api/config')); buildSelection(); S.status = await api('GET','/api/status'); renderStatus(); addEvent('界面已就绪'); }
+  catch (e) { addEvent('无法连接发布端 API：' + e.message, 'err'); }
+  connectWS();
+})();
+})();
+</script>
+</body>
+</html>

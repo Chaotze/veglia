@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Veglia · MQTT5 发布端</title>
+<script src="echarts.min.js"></script>
+<script>
+(function(){try{var t=localStorage.getItem('veglia-theme');
+if(!t)t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+document.documentElement.dataset.theme=t;}catch(e){document.documentElement.dataset.theme='light';}})();
+</script>
+<style>
+/* ============ Veglia Design v3 —— 分层毛玻璃 · 环境光 · 精致企业风 ============
+   层级靠「表面阶梯 + 发丝线 + 内侧高光」表达；毛玻璃用于 chrome（顶栏/侧栏/悬浮条）；
+   强调色只在 focus / 主 CTA / 链接处出现一次。 */
+:root{
+  --font:-apple-system,"SF Pro Text","SF Pro Display","Segoe UI Variable Text","Segoe UI",Inter,"PingFang SC","Helvetica Neue",system-ui,sans-serif;
+  --mono:-apple-system,"SF Mono",ui-monospace,Menlo,Consolas,monospace;
+  --ease:cubic-bezier(.3,0,.2,1);
+  --radius-card:16px;--radius-ctl:10px;--radius-sm:8px;
+  --speed:180ms;
+}
+:root[data-theme="light"]{
+  --bg:#edf0f8;
+  --aurora:rgba(99,110,220,.05);
+  --glass:rgba(255,255,255,.6);
+  --glass-card:linear-gradient(180deg,rgba(255,255,255,.82),rgba(255,255,255,.6));
+  --glass-strong:rgba(255,255,255,.9);
+  --surface-2:rgba(13,20,40,.045);
+  --surface-3:rgba(13,20,40,.08);
+  --line:rgba(13,20,40,.09);
+  --line-strong:rgba(13,20,40,.16);
+  --line-glass:rgba(255,255,255,.85);
+  --text:#10131a;--text-2:#5b6472;--text-3:#8a92a1;
+  --accent:#4e5ee4;--accent-2:#7c68f2;--accent-hover:#4556d9;--accent-text:#ffffff;
+  --accent-subtle:rgba(78,94,228,.09);
+  --ok:#15803d;--ok-subtle:rgba(21,128,61,.10);
+  --warn:#b45309;--warn-subtle:rgba(180,83,9,.11);
+  --err:#dc2626;--err-subtle:rgba(220,38,38,.10);
+  --shadow-card:0 1px 2px rgba(16,24,40,.04),0 8px 24px -12px rgba(16,24,40,.10);
+  --shadow-pop:0 12px 40px -8px rgba(16,24,40,.18),0 2px 6px rgba(16,24,40,.06);
+  --bevel:inset 0 1px 0 rgba(255,255,255,.85);
+  --bevel-btn:inset 0 1px 0 rgba(255,255,255,.28);
+  --chart-grid:rgba(13,20,40,.08);
+  --glow-1:rgba(78,94,228,.13);
+  --glow-2:rgba(124,104,242,.10);
+  --glow-3:rgba(14,147,132,.08);
+}
+:root[data-theme="dark"]{
+  --bg:#08090d;
+  --aurora:rgba(99,110,220,.085);
+  --glass:rgba(12,14,20,.48);
+  --glass-card:linear-gradient(180deg,rgba(255,255,255,.068),rgba(255,255,255,.028) 60%,rgba(255,255,255,.022));
+  --glass-strong:rgba(28,31,40,.88);
+  --surface-2:rgba(255,255,255,.045);
+  --surface-3:rgba(255,255,255,.08);
+  --line:rgba(255,255,255,.075);
+  --line-strong:rgba(255,255,255,.14);
+  --line-glass:rgba(255,255,255,.10);
+  --text:#f2f4f8;--text-2:#a6adba;--text-3:#6b7280;
+  --accent:#7d88ff;--accent-2:#a78bfa;--accent-hover:#8f99ff;--accent-text:#0c1024;
+  --accent-subtle:rgba(125,136,255,.12);
+  --ok:#3fb966;--ok-subtle:rgba(63,185,102,.13);
+  --warn:#dfa53e;--warn-subtle:rgba(223,165,62,.13);
+  --err:#ef6b6b;--err-subtle:rgba(239,107,107,.13);
+  --shadow-card:none;
+  --shadow-pop:0 16px 48px -8px rgba(0,0,0,.6),0 2px 8px rgba(0,0,0,.4);
+  --bevel:inset 0 1px 0 rgba(255,255,255,.06);
+  --bevel-btn:inset 0 1px 0 rgba(255,255,255,.22);
+  --chart-grid:rgba(242,244,248,.07);
+  --glow-1:rgba(94,106,210,.22);
+  --glow-2:rgba(167,139,250,.15);
+  --glow-3:rgba(45,212,191,.09);
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;font-family:var(--font);color:var(--text);background:var(--bg);
+  font-size:13.5px;line-height:1.5;letter-spacing:-.006em;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;overflow-x:hidden}
+
+/* ---------- 环境光背景（分层毛玻璃的底） ---------- */
+.bg-ambient{position:fixed;inset:0;z-index:-1;overflow:hidden;
+  background:linear-gradient(180deg,var(--aurora),transparent 34%),var(--bg)}
+.bg-ambient i{position:absolute;border-radius:50%;filter:blur(110px);content:""}
+.bg-ambient i:nth-child(1){width:56vw;height:44vh;left:-12vw;top:-16vh;background:var(--glow-1)}
+.bg-ambient i:nth-child(2){width:44vw;height:40vh;right:-10vw;top:22vh;background:var(--glow-2)}
+.bg-ambient i:nth-child(3){width:52vw;height:36vh;left:22vw;bottom:-14vh;background:var(--glow-3)}
+
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:6px;border:2px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-track{background:transparent}
+::selection{background:var(--accent-subtle)}
+
+/* ---------- 顶栏：大胆的毛玻璃 ---------- */
+.topbar{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:20px;padding:0 22px;height:58px;
+  background:var(--glass);backdrop-filter:blur(28px) saturate(1.7);-webkit-backdrop-filter:blur(28px) saturate(1.7);
+  border-bottom:1px solid var(--line-glass);box-shadow:var(--bevel)}
+.brand{display:flex;align-items:center;gap:11px;min-width:0}
+.logo{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;flex:none;
+  background:linear-gradient(140deg,var(--accent),var(--accent-2));
+  box-shadow:var(--bevel-btn),0 2px 8px -2px var(--accent-subtle),0 0 0 1px var(--line-glass)}
+.logo svg{width:15px;height:15px;fill:var(--accent-text)}
+.brand-name{font-weight:650;font-size:14.5px;letter-spacing:-.02em}
+.brand-name small{color:var(--text-3);font-weight:500;margin-left:8px;font-size:12px;letter-spacing:0}
+.kpis{display:flex;align-items:center;gap:0;margin-left:auto}
+.kpi{display:flex;flex-direction:column;align-items:flex-end;padding:0 18px;border-left:1px solid var(--line)}
+.kpi:first-child{border-left:none}
+.k-label{font-size:10px;color:var(--text-3);letter-spacing:.09em;text-transform:uppercase;font-weight:600}
+.k-val{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.25;letter-spacing:-.01em}
+.k-val .k-unit{font-size:11px;color:var(--text-3);font-weight:500;margin-left:2px;letter-spacing:0}
+.conn{display:flex;align-items:center;gap:7px;padding:5px 12px;border-radius:999px;margin-left:14px;
+  background:var(--surface-2);border:1px solid var(--line);font-size:12.5px;font-weight:550;white-space:nowrap;color:var(--text-2)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--text-3);flex:none}
+.conn.ok .dot{background:var(--ok);box-shadow:0 0 6px var(--ok)}
+.conn.err .dot{background:var(--err)}
+.conn.ok{color:var(--ok)}.conn.err{color:var(--err)}
+.iconbtn{width:32px;height:32px;border-radius:var(--radius-sm);border:1px solid var(--line);background:var(--glass-card);
+  color:var(--text-2);display:grid;place-items:center;cursor:pointer;transition:all var(--speed) var(--ease);margin-left:12px;flex:none;
+  box-shadow:var(--bevel)}
+.iconbtn:hover{border-color:var(--line-strong);color:var(--text);background:var(--glass-strong)}
+.iconbtn svg{width:16px;height:16px}
+:root[data-theme="light"] .icon-sun{display:none}
+:root[data-theme="dark"] .icon-moon{display:none}
+
+/* ---------- 布局 ---------- */
+.layout{display:grid;grid-template-columns:332px 1fr;gap:16px;padding:16px 22px 44px;max-width:1720px;margin:0 auto}
+.side{display:flex;flex-direction:column;gap:13px;position:sticky;top:72px;align-self:start;
+  max-height:calc(100vh - 88px);overflow:auto;padding-right:2px;scrollbar-width:thin}
+.card{background:var(--glass-card);border:1px solid var(--line-glass);border-radius:var(--radius-card);
+  box-shadow:var(--bevel),var(--shadow-card);backdrop-filter:blur(16px) saturate(1.35);-webkit-backdrop-filter:blur(16px) saturate(1.35);
+  transition:border-color var(--speed) var(--ease)}
+.card-pad{padding:15px 17px}
+.card h3{margin:0 0 11px;font-size:10.5px;letter-spacing:.09em;color:var(--text-3);text-transform:uppercase;font-weight:650}
+.content{min-width:0}
+label{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--text-2);margin-bottom:10px;flex:1;font-weight:500}
+input[type=text],input[type=number],select{background:var(--surface-2);border:1px solid var(--line);color:var(--text);
+  border-radius:var(--radius-sm);padding:7px 10px;font-size:13px;font-family:inherit;outline:none;
+  transition:border-color var(--speed) var(--ease),box-shadow var(--speed) var(--ease),background var(--speed) var(--ease);width:100%}
+input:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-subtle)}
+.row{display:flex;gap:10px;align-items:center}
+.row.between{justify-content:space-between}
+.btn{background:var(--glass-card);border:1px solid var(--line-strong);color:var(--text);padding:7px 13px;border-radius:var(--radius-sm);
+  font-size:12.5px;font-weight:600;cursor:pointer;transition:all var(--speed) var(--ease);font-family:inherit;white-space:nowrap;
+  box-shadow:var(--bevel)}
+.btn:hover{background:var(--glass-strong);border-color:var(--line-strong)}
+.btn:active{transform:translateY(.5px) scale(.99)}
+.btn.primary{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 92%,#fff),var(--accent));
+  border-color:transparent;color:var(--accent-text);box-shadow:var(--bevel-btn),0 2px 10px -2px var(--accent-subtle)}
+.btn.primary:hover{filter:brightness(1.07)}
+.btn.small{padding:4px 10px;font-size:12px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.muted{color:var(--text-2);font-size:12px}
+.modes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.mode{text-align:left;padding:12px 13px;border-radius:12px;border:1px solid var(--line);background:var(--surface-2);
+  color:var(--text);cursor:pointer;font-family:inherit;transition:all var(--speed) var(--ease);box-shadow:var(--bevel)}
+.mode .m-ico{font-size:16px;margin-bottom:6px;color:var(--text-2)}
+.mode .m-title{font-weight:650;font-size:13px;letter-spacing:-.01em}
+.mode .m-desc{font-size:11.5px;color:var(--text-3);margin-top:3px;line-height:1.45}
+.mode:hover{border-color:var(--line-strong);background:var(--surface-3)}
+.mode.active{border-color:var(--accent);background:var(--accent-subtle);box-shadow:0 0 0 1px var(--accent) inset,var(--bevel)}
+.mode.active .m-title,.mode.active .m-ico{color:var(--accent)}
+.slider{display:block}
+.slider b{color:var(--text);float:right;font-variant-numeric:tabular-nums;font-weight:600}
+input[type=range]{-webkit-appearance:none;width:100%;height:4px;border-radius:4px;background:var(--surface-3);outline:none;margin:10px 0 4px}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:15px;height:15px;border-radius:50%;
+  background:var(--accent);border:2.5px solid var(--glass-strong);box-shadow:0 0 0 1px var(--line-strong),0 1px 4px var(--accent-subtle);cursor:pointer}
+.check{flex-direction:row;align-items:center;gap:8px;font-size:12.5px;color:var(--text)}
+.check input{width:auto;accent-color:var(--accent)}
+.progress{height:5px;border-radius:5px;background:var(--surface-3);overflow:hidden;margin:8px 0}
+.progress div{height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--accent-2));border-radius:5px;transition:width .4s var(--ease)}
+.events{list-style:none;margin:0;padding:0;max-height:170px;overflow:auto;font-size:12px}
+.events li{padding:6px 0;border-bottom:1px solid var(--line);display:flex;gap:9px;color:var(--text-2);align-items:baseline}
+.events li:last-child{border-bottom:none}
+.events li b{color:var(--text);font-weight:600}
+.events li.err b{color:var(--err)}
+.events li.ok b{color:var(--ok)}
+.events time{font-variant-numeric:tabular-nums;color:var(--text-3);min-width:52px;font-family:var(--mono);font-size:11px}
+
+/* ---------- 标签页 ---------- */
+.tabs{display:inline-flex;gap:2px;padding:3px;border-radius:12px;margin-bottom:14px;
+  background:var(--glass);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4);
+  border:1px solid var(--line-glass);box-shadow:var(--bevel)}
+.tab{background:transparent;border:none;color:var(--text-2);padding:6px 16px;border-radius:9px;font-size:12.5px;font-weight:600;
+  cursor:pointer;font-family:inherit;transition:all var(--speed) var(--ease)}
+.tab.active{background:var(--glass-strong);color:var(--text);box-shadow:var(--bevel),var(--shadow-card)}
+.tabpane{display:none;animation:fade var(--speed) var(--ease)}
+.tabpane.active{display:block}
+@keyframes fade{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+
+/* ---------- 实时卡片 ---------- */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:13px}
+.live{padding:13px 16px 6px;position:relative;transition:border-color var(--speed) var(--ease),background var(--speed) var(--ease)}
+.live:hover{border-color:var(--line-strong);background:var(--glass-strong)}
+.live-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.live-name{font-size:12px;color:var(--text-3);font-weight:550}
+.live-name b{display:block;color:var(--text);font-size:13.5px;font-weight:650;letter-spacing:-.01em}
+.live-val{font-size:25px;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-.025em;line-height:1.15;display:inline-block;transition:transform .15s var(--ease)}
+.live-val.bump{transform:scale(1.045)}
+.live-unit{font-size:11.5px;color:var(--text-3);font-weight:500;margin-left:4px;letter-spacing:0}
+.tag{display:inline-flex;align-items:center;gap:5px;font-size:11px;padding:2.5px 9px;border-radius:999px;font-weight:600;letter-spacing:.01em}
+.tag.s{background:var(--accent-subtle);color:var(--accent)}
+.empty{padding:56px 20px;text-align:center;color:var(--text-3);border:1px dashed var(--line-strong);border-radius:var(--radius-card);font-size:13px;
+  background:var(--glass-card);box-shadow:var(--bevel)}
+.empty b{display:block;font-size:15px;color:var(--text);margin-bottom:5px;font-weight:650;letter-spacing:-.01em}
+.chart{height:96px;margin-top:2px}
+
+/* ---------- 目录与编辑器 ---------- */
+.catalog-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+.catalog{display:grid;grid-template-columns:1fr 316px;gap:14px;align-items:start}
+.cat{margin-bottom:12px}
+.cat-head{display:flex;align-items:center;gap:10px;padding:11px 16px;cursor:pointer;user-select:none}
+.cat-head .chev{transition:transform var(--speed) var(--ease);color:var(--text-3);font-size:11px}
+.cat.open .cat-head .chev{transform:rotate(90deg)}
+.cat-head b{font-size:13px;font-weight:650;letter-spacing:-.01em}
+.cat-head .cnt{font-size:11px;color:var(--text-3);background:var(--surface-2);padding:1px 8px;border-radius:999px;font-variant-numeric:tabular-nums;border:1px solid var(--line)}
+.cat-head .cnt.has{color:var(--accent);background:var(--accent-subtle);border-color:transparent}
+.cat-body{display:none;padding:2px 16px 14px;flex-wrap:wrap;gap:7px}
+.cat.open .cat-body{display:flex}
+.chip{position:relative;display:inline-flex;align-items:center;gap:7px;padding:5.5px 11px;border-radius:var(--radius-sm);border:1px solid var(--line);
+  background:var(--surface-2);color:var(--text-2);font-size:12px;cursor:pointer;transition:all var(--speed) var(--ease);font-family:inherit;font-weight:500}
+.chip small{opacity:.65}
+.chip:hover{border-color:var(--line-strong);color:var(--text);background:var(--surface-3)}
+.chip.on{background:var(--accent-subtle);border-color:var(--accent);color:var(--accent);font-weight:600}
+.chip.editing{box-shadow:0 0 0 2px var(--warn) inset;border-color:var(--warn)}
+.chip .gear{opacity:.5;font-size:11px}
+.chip .gear:hover{opacity:1}
+.editor{position:sticky;top:72px}
+.editor h4{margin:0 0 4px;font-size:14.5px;font-weight:650;letter-spacing:-.015em}
+.editor .meta{font-size:12px;color:var(--text-3);margin-bottom:12px}
+.param{margin-bottom:9px}
+.param .pl{display:flex;justify-content:space-between;font-size:12px;color:var(--text-2);margin-bottom:2px;font-weight:500}
+.param .pl b{color:var(--text);font-variant-numeric:tabular-nums;font-weight:600}
+.applybar{position:sticky;bottom:14px;display:flex;align-items:center;gap:12px;padding:11px 15px;border-radius:14px;
+  background:var(--glass);backdrop-filter:blur(28px) saturate(1.7);-webkit-backdrop-filter:blur(28px) saturate(1.7);
+  border:1px solid var(--line-glass);margin-top:12px;box-shadow:var(--bevel),var(--shadow-pop)}
+.applybar span{margin-right:auto;color:var(--text-2);font-size:12.5px}
+.applybar span b{color:var(--accent)}
+.hint{font-size:12px;color:var(--text-3);line-height:1.6;margin-top:10px}
+@media (max-width:1100px){.layout{grid-template-columns:1fr}.side{position:static;max-height:none}.catalog{grid-template-columns:1fr}.editor{position:static}.kpis{display:none}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="bg-ambient"><i></i><i></i><i></i></div>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo"><svg viewBox="0 0 24 24"><path d="M13 2 4.5 13.5H11L9.5 22 19 10h-6.5L13 2Z"/></svg></div>
+    <div class="brand-name">Veglia<small>MQTT5 发布端</small></div>
+  </div>
+  <div class="kpis">
+    <div class="kpi"><span class="k-label">Broker</span><span class="k-val" id="kBroker" style="font-size:12.5px">—</span></div>
+    <div class="kpi"><span class="k-label">速率</span><span class="k-val"><span id="kRate">0.0</span><span class="k-unit">msg/s</span></span></div>
+    <div class="kpi"><span class="k-label">已发送</span><span class="k-val" id="kSent">0</span></div>
+    <div class="kpi"><span class="k-label">运行</span><span class="k-val" id="kUptime">0s</span></div>
+  </div>
+  <div class="conn" id="connPill"><span class="dot"></span><span id="connText">连接中…</span></div>
+  <button class="iconbtn" id="btnTheme" title="切换明暗主题" aria-label="切换主题">
+    <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z"/></svg>
+    <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+  </button>
+</header>
+
+<main class="layout">
+  <aside class="side">
+    <section class="card card-pad">
+      <h3>连接与身份</h3>
+      <label>Broker URL<input id="inBroker" type="text" spellcheck="false"></label>
+      <div class="row"><label>区域<input id="inRegion" type="text"></label><label>设备<input id="inDevice" type="text"></label></div>
+      <div class="row"><label>采样周期 ms<input id="inTick" type="number" min="100" max="60000" step="100"></label><label>QoS<select id="inQos"><option>0</option><option selected>1</option><option>2</option></select></label></div>
+      <button class="btn" id="btnApplyConn" style="width:100%">应用连接设置</button>
+    </section>
+
+    <section class="card card-pad">
+      <h3>运行模式</h3>
+      <div class="modes">
+        <button class="mode active" id="modeGenerate"><div class="m-ico">✦</div><div class="m-title">生成模式</div><div class="m-desc">10 种算法 × 70 项指标任意组合</div></button>
+        <button class="mode" id="modeSample"><div class="m-ico">▤</div><div class="m-title">样本模式</div><div class="m-desc">回放 examples/ 真实气象数据</div></button>
+      </div>
+      <div class="row">
+        <button class="btn primary" id="btnStart" style="flex:1">▶ 开始发布</button>
+        <button class="btn" id="btnStop">停止</button>
+      </div>
+    </section>
+
+    <section class="card card-pad" id="sampleCard">
+      <h3>样本回放</h3>
+      <div id="sampleInfo" class="muted" style="margin-bottom:10px">未加载</div>
+      <label class="slider">回放倍速 <b id="vSpeed">1.0×</b><input id="inSpeed" type="range" min="0.1" max="50" step="0.1" value="1"></label>
+      <label class="check"><input id="inLoop" type="checkbox" checked> 循环回放</label>
+      <div class="progress"><div id="sampleProg"></div></div>
+      <div class="row between"><span class="muted" id="sampleIdx">0 / 0</span><button class="btn small" id="btnRestart">↻ 从头回放</button></div>
+    </section>
+
+    <section class="card card-pad">
+      <h3>事件</h3>
+      <ul class="events" id="events"></ul>
+    </section>
+  </aside>
+
+  <section class="content">
+    <nav class="tabs"><button class="tab active" data-tab="live">实时预览</button><button class="tab" data-tab="catalog">数据与算法</button></nav>
+
+    <div id="tab-live" class="tabpane active">
+      <div id="liveEmpty" class="empty"><b>等待数据</b>点击左侧「开始发布」，或在「数据与算法」中选择指标</div>
+      <div id="liveGrid" class="grid"></div>
+    </div>
+
+    <div id="tab-catalog" class="tabpane">
+      <div class="catalog-head">
+        <div class="row"><span class="muted">预设方案</span>
+          <select id="presetSel" style="max-width:250px;width:auto">
+            <option value="">— 选择预设 —</option>
+            <option value="weather">环境气象站（10 项）</option>
+            <option value="power">电力监测（6 项）</option>
+            <option value="machine">设备工况（7 项）</option>
+            <option value="human">人体健康（5 项）</option>
+            <option value="all">全部开启（70 项 · 压力测试）</option>
+          </select>
+        </div>
+        <div class="row">
+          <button class="btn small" id="btnSelectAll">全选</button>
+          <button class="btn small" id="btnClear">清空</button>
+          <button class="btn small" id="btnRandomize">🎲 随机算法</button>
+        </div>
+      </div>
+      <div class="catalog">
+        <div id="catalogList"></div>
+        <div class="card card-pad editor" id="editor">
+          <h4>指标编辑器</h4>
+          <div class="meta" id="edMeta">在左侧点击 ⚙ 选择一个指标进行编辑</div>
+          <div id="edBody"></div>
+        </div>
+      </div>
+      <div class="applybar">
+        <span>已选 <b id="selCount">0</b> 项 · 发布速率 ≈ <b id="estRate">0</b> msg/s</span>
+        <button class="btn" id="btnApplyMetrics">仅应用配置</button>
+        <button class="btn primary" id="btnApplyRun">应用并开始发布</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+const $ = id => document.getElementById(id);
+const S = { config:null, catalog:null, status:null, ws:null, charts:new Map(), cards:new Map(), sel:new Map(), editing:null, tickBuf:{}, raf:0, lastFlush:0 };
+
+// ---------- 主题 ----------
+function chartColors() {
+  const dark = document.documentElement.dataset.theme === 'dark';
+  return {
+    dark,
+    accent: dark ? '#7d88ff' : '#4e5ee4',
+    accent2: dark ? '#a78bfa' : '#7c68f2',
+    series: dark ? ['#7d88ff','#2dd4bf','#a78bfa','#dfa53e','#ef6b6b','#5aa9e6'] : ['#4e5ee4','#0e9384','#6d5bd0','#b45309','#c24545','#2b7fd4'],
+    tipBg: dark ? 'rgba(18,20,27,.92)' : 'rgba(255,255,255,.94)',
+    tipBorder: dark ? 'rgba(255,255,255,.10)' : 'rgba(13,20,40,.08)',
+    tipText: dark ? '#f2f4f8' : '#10131a',
+    areaTop: dark ? 'rgba(125,136,255,.22)' : 'rgba(78,94,228,.13)',
+  };
+}
+$('btnTheme').addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem('veglia-theme', next); } catch (e) {}
+  window.dispatchEvent(new CustomEvent('veglia-theme-change'));
+});
+
+// ---------- ECharts ----------
+const fmtUptime = s => s < 60 ? `${s.toFixed(0)}s` : s < 3600 ? `${Math.floor(s/60)}m${String(Math.floor(s%60)).padStart(2,'0')}s` : `${Math.floor(s/3600)}h${String(Math.floor(s%3600/60)).padStart(2,'0')}m`;
+const fmtTs = t => { const d = new Date(t*1000); return d.toTimeString().slice(0,8); };
+const fmtVal = (v, dec) => typeof v === 'boolean' ? (v ? 'ON' : 'OFF') : (dec === 0 ? Math.round(v).toString() : Number(v).toFixed(Math.min(dec ?? 2, 6)));
+const api = async (method, path, body) => { const r = await fetch(path, { method, headers:{'Content-Type':'application/json'}, body: body ? JSON.stringify(body) : undefined }); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j; };
+const addEvent = (text, kind='') => { const ul = $('events'); const li = document.createElement('li'); li.className = kind; li.innerHTML = `<time>${new Date().toTimeString().slice(0,8)}</time><b>${kind==='err'?'错误':kind==='ok'?'成功':'信息'}</b><span>${text}</span>`; ul.prepend(li); while (ul.children.length > 30) ul.lastChild.remove(); };
+
+// ---------- 配置 / 状态渲染 ----------
+function renderConfig() {
+  const c = S.config; if (!c) return;
+  $('inBroker').value = c.broker.url; $('inRegion').value = c.identity.region; $('inDevice').value = c.identity.device;
+  $('inTick').value = c.tick_ms; $('inQos').value = String(c.broker.qos);
+  $('kBroker').textContent = c.broker.url.replace(/^mqtt:\/\//,'');
+  $('modeGenerate').classList.toggle('active', c.mode === 'generate');
+  $('modeSample').classList.toggle('active', c.mode === 'sample');
+  const st = c.sample;
+  if (st.loaded) {
+    const a = new Date(st.start_ts*1000), b = new Date(st.end_ts*1000);
+    $('sampleInfo').innerHTML = `已加载 <b style="color:var(--text);font-weight:600">${st.rows.toLocaleString()}</b> 个时间点<br>${a.toISOString().slice(0,10)} → ${b.toISOString().slice(0,10)} · 温度 / 湿度 / 气压`;
+  } else $('sampleInfo').textContent = st.error || '未加载';
+  $('inSpeed').value = st.speed; $('vSpeed').textContent = Number(st.speed).toFixed(1)+'×'; $('inLoop').checked = st.loop;
+  renderSampleProgress();
+  rebuildLiveCards();
+}
+function renderStatus() {
+  const s = S.status; if (!s) return;
+  const pill = $('connPill'); pill.classList.toggle('ok', s.connected); pill.classList.toggle('err', !s.connected);
+  $('connText').textContent = s.connected ? 'Broker 已连接' : (s.last_error ? '连接异常' : '连接中…');
+  $('kRate').textContent = (s.msg_per_sec||0).toFixed(1); $('kSent').textContent = (s.sent||0).toLocaleString(); $('kUptime').textContent = fmtUptime(s.uptime_s||0);
+  $('btnStart').innerHTML = s.running ? '↻ 重新开始' : '▶ 开始发布';
+  renderSampleProgress();
+}
+function renderSampleProgress() {
+  const c = S.config, s = S.status; if (!c || !c.sample.loaded) return;
+  const idx = s ? s.sample_index : c.sample.index, rows = c.sample.rows;
+  $('sampleProg').style.width = (idx/rows*100).toFixed(2)+'%';
+  $('sampleIdx').textContent = `${idx.toLocaleString()} / ${rows.toLocaleString()}`;
+}
+function applyConfig(cfg) { S.config = cfg; renderConfig(); }
+
+// ---------- 实时卡片 ----------
+const metricInfo = id => { if (!S.catalog) return null; for (const c of S.catalog.categories) for (const m of c.metrics) if (m.id === id) return m; return null; };
+function activeMetricIds() {
+  const c = S.config; if (!c) return [];
+  if (c.mode === 'sample') return c.sample.metrics;
+  return c.generation.metrics.filter(m => m.enabled).map(m => m.id);
+}
+function rebuildLiveCards() {
+  const grid = $('liveGrid'); const ids = activeMetricIds();
+  $('liveEmpty').style.display = ids.length ? 'none' : 'block';
+  const wanted = new Set(ids);
+  for (const [id, card] of S.cards) if (!wanted.has(id)) { card.chart.dispose(); card.el.remove(); S.cards.delete(id); }
+  for (const id of ids) if (!S.cards.has(id)) S.cards.set(id, makeCard(id));
+  for (const [id, card] of S.cards) { const m = S.config.generation.metrics.find(x => x.id === id); card.tag.textContent = S.config.mode === 'sample' ? '样本回放' : (m ? m.pattern : ''); }
+}
+function syncSelection() {
+  const server = S.config.generation.metrics.map(m => ({ id:m.id, enabled:!!m.enabled, pattern:m.pattern, params:m.params }));
+  const local = [...S.sel.entries()].map(([id, s]) => ({ id, enabled:!!s.enabled, pattern:s.pattern, params:s.params }));
+  if (JSON.stringify(server) !== JSON.stringify(local)) buildSelection();
+}
+function miniChartOption(meta) {
+  const C = chartColors();
+  return { animation:false, grid:{left:4,right:4,top:4,bottom:2},
+    tooltip:{ trigger:'axis', backgroundColor:C.tipBg, borderColor:C.tipBorder, textStyle:{color:C.tipText,fontSize:12},
+      extraCssText:'border-radius:10px;box-shadow:0 12px 40px -8px rgba(0,0,0,.28);backdrop-filter:blur(12px)',
+      formatter: p => `${fmtTs(p[0].value[0])}<br/><b>${fmtVal(p[0].value[1], meta.dec)}</b> ${meta.unit}`},
+    xAxis:{type:'time', show:false, min:'dataMin', max:'dataMax'}, yAxis:{type:'value', scale:true, show:false, min:(v)=>Math.floor(v.min-(v.max-v.min)*0.2-1e-9), max:(v)=>Math.ceil(v.max+(v.max-v.min)*0.2+1e-9)},
+    series:[{type:'line', showSymbol:false, smooth:0.35, lineStyle:{width:1.8, color:C.accent},
+      areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:C.areaTop},{offset:1,color:'rgba(0,0,0,0)'}])}, data:[]}] };
+}
+function makeCard(id) {
+  const meta = metricInfo(id) || { label:id, unit:'', dec:2 };
+  const el = document.createElement('div'); el.className = 'card live';
+  el.innerHTML = `<div class="live-head"><div class="live-name"><b>${meta.label}</b>${id}</div><span class="tag s" style="align-self:flex-start"></span></div>
+    <div><span class="live-val">—</span><span class="live-unit">${meta.unit||''}</span></div><div class="chart"></div>`;
+  $('liveGrid').appendChild(el);
+  const chart = echarts.init(el.querySelector('.chart'), null, { renderer:'canvas' });
+  chart.setOption(miniChartOption(meta));
+  const card = { el, chart, val:el.querySelector('.live-val'), tag:el.querySelector('.tag'), data:[], dec:meta.dec, unit:meta.unit, label:meta.label, id, meta, bool: meta.type==='bool' };
+  return card;
+}
+function pushTick(msg) {
+  for (const id in msg.values) {
+    const card = S.cards.get(id); if (!card) continue;
+    card.data.push([msg.t*1000, msg.values[id]]);
+    if (card.data.length > 120) card.data.shift();
+    card.val.textContent = fmtVal(msg.values[id], card.dec); card.val.classList.add('bump'); setTimeout(()=>card.val.classList.remove('bump'), 160);
+  }
+  if (!S.raf) S.raf = requestAnimationFrame(flushCharts);
+}
+function flushCharts() {
+  S.raf = 0; const now = performance.now(); if (now - S.lastFlush < 220) { S.raf = requestAnimationFrame(flushCharts); return; }
+  S.lastFlush = now;
+  for (const card of S.cards.values()) card.chart.setOption({ series:[{data:card.data}] });
+  for (const c of S.charts.values()) c.resize();
+}
+window.addEventListener('resize', () => { for (const card of S.cards.values()) card.chart.resize(); });
+window.addEventListener('veglia-theme-change', () => {
+  for (const card of S.cards.values()) { card.chart.dispose(); card.chart = echarts.init(card.el.querySelector('.chart'), null, { renderer:'canvas' }); card.chart.setOption(miniChartOption(card.meta)); card.chart.setOption({ series:[{data:card.data}] }); }
+});
+
+// ---------- 目录 ----------
+function buildSelection() {
+  S.sel.clear();
+  for (const m of S.config.generation.metrics) S.sel.set(m.id, { enabled:!!m.enabled, pattern:m.pattern, params:{...m.params} });
+  renderCatalog();
+}
+const PRESETS = {
+  weather: { temperature:'diurnal', humidity:'sine', pressure:'sine', light:'diurnal', co2:'diurnal', pm25:'random_walk', wind_speed:'sine', wind_dir:'sine', rainfall:'pulse', uv:'sine' },
+  power: { voltage:'constant', current:'sine', power:'sine', frequency:'constant', power_factor:'sine', energy:'ramp' },
+  machine: { vibration:'random_walk', tilt:'sine', rpm:'sine', gauge_pressure:'sine', flow:'sine', level:'triangle', fault_signal:'pulse' },
+  human: { heart_rate:'random_walk', spo2:'constant', body_temp:'constant', respiration:'sine', body_pir:'pulse' },
+};
+const PATTERNS = ['sine','square','sawtooth','triangle','diurnal','noise','random_walk','ramp','constant','pulse'];
+function renderCatalog() {
+  if (!S.catalog) return;
+  const list = $('catalogList'); list.innerHTML = '';
+  let selN = 0;
+  for (const cat of S.catalog.categories) {
+    const on = cat.metrics.filter(m => S.sel.get(m.id)?.enabled).length; selN += on;
+    const div = document.createElement('div'); div.className = 'card cat open';
+    div.innerHTML = `<div class="cat-head"><span class="chev">▸</span><b>${cat.label}</b><span class="cnt ${on?'has':''}">${on} / ${cat.metrics.length}</span>
+      <span style="margin-left:auto" class="row"><button class="btn small" data-act="all">全选</button><button class="btn small" data-act="none">清空</button></span></div>
+      <div class="cat-body">${cat.metrics.map(m => `<button class="chip ${S.sel.get(m.id)?.enabled?'on':''} ${S.editing===m.id?'editing':''}" data-id="${m.id}"><span>${m.label}<small> · ${m.id}</small></span><span class="gear" data-gear="${m.id}">⚙</span></button>`).join('')}</div>`;
+    div.querySelector('.cat-head').addEventListener('click', e => { if (e.target.closest('button')) return; div.classList.toggle('open'); });
+    div.querySelector('[data-act=all]').addEventListener('click', () => { cat.metrics.forEach(m => { const s = S.sel.get(m.id); if (s) s.enabled = true; }); renderCatalog(); });
+    div.querySelector('[data-act=none]').addEventListener('click', () => { cat.metrics.forEach(m => { const s = S.sel.get(m.id); if (s) s.enabled = false; }); renderCatalog(); });
+    for (const chip of div.querySelectorAll('.chip')) chip.addEventListener('click', e => {
+      const id = chip.dataset.id, s = S.sel.get(id); if (!s) return;
+      if (e.target.dataset.gear) { S.editing = id; renderEditor(); renderCatalog(); return; }
+      s.enabled = !s.enabled; renderCatalog();
+    });
+    list.appendChild(div);
+  }
+  $('selCount').textContent = selN;
+  const tick = S.config?.tick_ms || 1000; $('estRate').textContent = (selN * 1000 / tick).toFixed(1);
+  renderEditor();
+}
+function renderEditor() {
+  const body = $('edBody'), meta = $('edMeta'); const id = S.editing;
+  if (!id || !S.sel.has(id)) { body.innerHTML = ''; meta.textContent = '在左侧点击 ⚙ 选择一个指标进行编辑'; return; }
+  const m = metricInfo(id), s = S.sel.get(id), pat = S.catalog.patterns.find(p => p.id === s.pattern);
+  meta.innerHTML = `${m.label} · 单位 ${m.unit||'—'} · 量程 ${m.min} ~ ${m.max}`;
+  let html = `<label>生成算法<select id="edPattern">${S.catalog.patterns.map(p => `<option value="${p.id}" ${p.id===s.pattern?'selected':''}>${p.label} · ${p.id}</option>`).join('')}</select></label>
+    <div class="muted" id="edDesc" style="margin:-4px 0 10px">${pat.desc}</div><div id="edParams"></div>
+    <div class="row"><button class="btn small" id="edRandom">🎲 随机参数</button><button class="btn small" id="edReset">恢复默认</button><label class="check" style="margin:0 0 0 auto"><input type="checkbox" id="edEnabled" ${s.enabled?'checked':''}> 启用</label></div>
+    <div class="hint">参数即时保存到本地选择，点击底部「应用」后由发布端重新装载并重置随机状态。</div>`;
+  body.innerHTML = html;
+  $('edPattern').addEventListener('change', e => { s.pattern = e.target.value; const np = S.catalog.patterns.find(p => p.id === s.pattern); const def = metricInfo(id).defaults; for (const k of np.params) if (s.params[k] === undefined) s.params[k] = def[k]; renderEditor(); renderCatalog(); });
+  $('edEnabled').addEventListener('change', e => { s.enabled = e.target.checked; renderCatalog(); });
+  $('edRandom').addEventListener('click', () => { const pr = S.catalog.patterns.find(p => p.id === s.pattern); for (const k of pr.params) { const r = m.ranges[k]; s.params[k] = r[0] + Math.random()*(r[1]-r[0]); } renderEditor(); });
+  $('edReset').addEventListener('click', () => { s.params = {...m.defaults}; renderEditor(); });
+  const pp = $('edParams');
+  for (const k of pat.params) {
+    const r = m.ranges[k], pm = S.catalog.params.find(x => x.key === k), v = s.params[k] ?? m.defaults[k];
+    const wrap = document.createElement('div'); wrap.className = 'param';
+    const isLog = pm.kind === 'log';
+    const pos = isLog ? (Math.log(Math.max(v,1e-9)) - Math.log(Math.max(r[0],1e-9))) / (Math.log(Math.max(r[1],1e-9)) - Math.log(Math.max(r[0],1e-9))) : (v - r[0]) / (r[1]-r[0]);
+    wrap.innerHTML = `<div class="pl"><span>${pm.label}${pm.unit?` (${pm.unit})`:''}</span><b>${formatParam(v)}</b></div><input type="range" min="0" max="1000" value="${Math.round(Math.min(1,Math.max(0,pos))*1000)}">`;
+    const slider = wrap.querySelector('input'), label = wrap.querySelector('b');
+    slider.addEventListener('input', () => {
+      const f = slider.value/1000; const nv = isLog ? Math.exp(Math.log(Math.max(r[0],1e-9)) + f*(Math.log(Math.max(r[1],1e-9)) - Math.log(Math.max(r[0],1e-9)))) : r[0] + f*(r[1]-r[0]);
+      s.params[k] = nv; label.textContent = formatParam(nv);
+    });
+    pp.appendChild(wrap);
+  }
+}
+const formatParam = v => Math.abs(v) >= 1000 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : Math.abs(v) >= 1 ? v.toFixed(2) : v.toPrecision(3);
+
+// ---------- 动作 ----------
+async function control(action) { try { applyConfig(await api('POST','/api/control',{action})); addEvent(`执行 ${action}`, 'ok'); } catch (e) { addEvent(e.message, 'err'); } }
+$('btnStart').addEventListener('click', () => control(S.config?.mode === 'sample' ? 'start_sample' : 'start_generate'));
+$('btnStop').addEventListener('click', () => control('stop'));
+$('modeGenerate').addEventListener('click', () => control('start_generate'));
+$('modeSample').addEventListener('click', () => control('start_sample'));
+$('btnRestart').addEventListener('click', () => control('restart_sample'));
+$('btnApplyConn').addEventListener('click', async () => { try { applyConfig(await api('PUT','/api/config',{ broker:{url:$('inBroker').value.trim(), keepalive:30, qos:+$('inQos').value}, identity:{region:$('inRegion').value.trim(), device:$('inDevice').value.trim()}, tick_ms:+$('inTick').value })); addEvent('连接设置已应用', 'ok'); } catch (e) { addEvent(e.message, 'err'); } });
+let speedT = 0;
+$('inSpeed').addEventListener('input', () => { $('vSpeed').textContent = (+$('inSpeed').value).toFixed(1)+'×'; clearTimeout(speedT); speedT = setTimeout(async () => { try { applyConfig(await api('PUT','/api/config',{ sample:{ speed:+$('inSpeed').value } })); } catch (e) { addEvent(e.message, 'err'); } }, 250); });
+$('inLoop').addEventListener('change', async () => { try { applyConfig(await api('PUT','/api/config',{ sample:{ loop:$('inLoop').checked } })); } catch (e) { addEvent(e.message, 'err'); } });
+for (const t of document.querySelectorAll('.tab')) t.addEventListener('click', () => { document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t)); document.querySelectorAll('.tabpane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + t.dataset.tab)); });
+$('btnSelectAll').addEventListener('click', () => { for (const s of S.sel.values()) s.enabled = true; renderCatalog(); });
+$('btnClear').addEventListener('click', () => { for (const s of S.sel.values()) s.enabled = false; renderCatalog(); });
+$('btnRandomize').addEventListener('click', () => { for (const [id, s] of S.sel) { if (!s.enabled) continue; s.pattern = PATTERNS[Math.floor(Math.random()*PATTERNS.length)]; const m = metricInfo(id), pr = S.catalog.patterns.find(p => p.id === s.pattern); for (const k of pr.params) { const r = m.ranges[k]; s.params[k] = r[0] + Math.random()*(r[1]-r[0]); } } renderCatalog(); addEvent('已为所有启用指标随机算法与参数'); });
+$('presetSel').addEventListener('change', () => {
+  const v = $('presetSel').value; if (!v) return;
+  for (const s of S.sel.values()) s.enabled = false;
+  if (v === 'all') { for (const [id, s] of S.sel) { s.enabled = true; s.pattern = metricInfo(id).default_pattern; s.params = {...metricInfo(id).defaults}; } }
+  else for (const [id, p] of Object.entries(PRESETS[v])) { const s = S.sel.get(id); if (s) { s.enabled = true; s.pattern = p; } }
+  renderCatalog(); addEvent(`已载入预设：${$('presetSel').selectedOptions[0].textContent}`); $('presetSel').value = '';
+});
+async function applyMetrics(run) {
+  const metrics = [...S.sel.entries()].map(([id, s]) => ({ id, enabled:!!s.enabled, pattern:s.pattern, params:s.params }));
+  try { applyConfig(await api('PUT','/api/generation/metrics',{ metrics })); addEvent(`已应用 ${metrics.filter(m=>m.enabled).length} 项指标配置`, 'ok'); if (run) await control('start_generate'); } catch (e) { addEvent(e.message, 'err'); }
+}
+$('btnApplyMetrics').addEventListener('click', () => applyMetrics(false));
+$('btnApplyRun').addEventListener('click', () => applyMetrics(true));
+
+// ---------- WebSocket ----------
+function connectWS() {
+  const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'); S.ws = ws;
+  ws.onmessage = e => { const m = JSON.parse(e.data);
+    if (m.type === 'hello') { S.catalog = S.catalog || null; applyConfig(m.config); S.status = m.status; renderStatus(); }
+    else if (m.type === 'tick') pushTick(m);
+    else if (m.type === 'status') { S.status = m.status; renderStatus(); }
+    else if (m.type === 'config') { const prevMode = S.config?.mode; applyConfig(m.config); if (S.sel.size) syncSelection(); if (prevMode && prevMode !== m.config.mode) addEvent(`模式切换为 ${m.config.mode}`); }
+  };
+  ws.onclose = () => { setTimeout(connectWS, 1500); };
+  ws.onerror = () => ws.close();
+}
+// ---------- 启动 ----------
+(async () => {
+  try { S.catalog = await api('GET','/api/catalog'); applyConfig(await api('GET','/api/config')); buildSelection(); S.status = await api('GET','/api/status'); renderStatus(); addEvent('界面已就绪'); }
+  catch (e) { addEvent('无法连接发布端 API：' + e.message, 'err'); }
+  connectWS();
+})();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Veglia · MQTT5 订阅端</title>
+<script src="echarts.min.js"></script>
+<script>
+(function(){try{var t=localStorage.getItem('veglia-theme');
+if(!t)t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+document.documentElement.dataset.theme=t;}catch(e){document.documentElement.dataset.theme='light';}})();
+</script>
+<style>
+/* ================= Veglia Design v2 —— 中性色阶 · 单强调色 · 发丝边框 ================= */
+:root{
+  --font:-apple-system,"SF Pro Text","SF Pro Display","Segoe UI Variable Text","Segoe UI",Inter,"PingFang SC","Helvetica Neue",system-ui,sans-serif;
+  --mono:-apple-system,"SF Mono",ui-monospace,Menlo,Consolas,monospace;
+  --radius-card:14px;--radius-ctl:10px;--radius-sm:8px;
+  --speed:150ms;
+}
+:root[data-theme="light"]{
+  --bg:#f6f7f9;--surface:#ffffff;--surface-2:#f1f3f6;--surface-3:#e9ecf1;
+  --line:#e4e7ec;--line-strong:#d0d6dd;
+  --text:#0d1117;--text-2:#5a6472;--text-3:#8b95a3;
+  --accent:#2463eb;--accent-hover:#1b53cc;--accent-text:#ffffff;--accent-subtle:rgba(36,99,235,.08);
+  --ok:#15803d;--ok-subtle:rgba(21,128,61,.09);
+  --warn:#b45309;--warn-subtle:rgba(180,83,9,.10);
+  --err:#dc2626;--err-subtle:rgba(220,38,38,.09);
+  --violet:#6d5bd0;--violet-subtle:rgba(109,91,208,.09);
+  --shadow-card:0 1px 2px rgba(16,24,40,.05);
+  --shadow-pop:0 4px 16px rgba(16,24,40,.10),0 1px 3px rgba(16,24,40,.06);
+  --chart-grid:rgba(13,17,23,.07);
+}
+:root[data-theme="dark"]{
+  --bg:#0b0d10;--surface:#14171c;--surface-2:#1b2027;--surface-3:#232933;
+  --line:#262c35;--line-strong:#38404c;
+  --text:#eceff3;--text-2:#a3acb9;--text-3:#6d7684;
+  --accent:#4d8dff;--accent-hover:#659dff;--accent-text:#0b1220;--accent-subtle:rgba(77,141,255,.13);
+  --ok:#3fb966;--ok-subtle:rgba(63,185,102,.12);
+  --warn:#dfa53e;--warn-subtle:rgba(223,165,62,.13);
+  --err:#ef6b6b;--err-subtle:rgba(239,107,107,.13);
+  --violet:#9b8cf0;--violet-subtle:rgba(155,140,240,.13);
+  --shadow-card:none;
+  --shadow-pop:0 8px 28px rgba(0,0,0,.5);
+  --chart-grid:rgba(236,239,243,.08);
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;font-family:var(--font);color:var(--text);background:var(--bg);
+  font-size:13.5px;line-height:1.5;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:6px;border:2px solid var(--bg)}
+::-webkit-scrollbar-track{background:transparent}
+::selection{background:var(--accent-subtle)}
+
+/* ---------- 顶栏 ---------- */
+.topbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:22px;padding:0 24px;height:58px;
+  background:var(--surface);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:11px;min-width:0}
+.logo{width:30px;height:30px;border-radius:8px;background:var(--accent);display:grid;place-items:center;flex:none}
+.logo svg{width:16px;height:16px;stroke:var(--accent-text)}
+.brand-name{font-weight:650;font-size:14.5px;letter-spacing:-.01em}
+.brand-name small{color:var(--text-3);font-weight:500;margin-left:7px;font-size:12px}
+.kpis{display:flex;align-items:center;gap:0;margin-left:auto}
+.kpi{display:flex;flex-direction:column;align-items:flex-end;padding:0 18px;border-left:1px solid var(--line)}
+.kpi:first-child{border-left:none}
+.k-label{font-size:10.5px;color:var(--text-3);letter-spacing:.07em;text-transform:uppercase;font-weight:600}
+.k-val{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.25}
+.k-val .k-unit{font-size:11px;color:var(--text-3);font-weight:500;margin-left:2px}
+.conn{display:flex;align-items:center;gap:7px;padding:5px 12px;border-radius:999px;margin-left:16px;
+  background:var(--surface-2);border:1px solid var(--line);font-size:12.5px;font-weight:550;white-space:nowrap;color:var(--text-2)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--text-3);flex:none}
+.conn.ok .dot{background:var(--ok)}
+.conn.err .dot{background:var(--err)}
+.conn.ok{color:var(--ok)}.conn.err{color:var(--err)}
+.iconbtn{width:32px;height:32px;border-radius:var(--radius-sm);border:1px solid var(--line);background:var(--surface);
+  color:var(--text-2);display:grid;place-items:center;cursor:pointer;transition:all var(--speed);margin-left:12px;flex:none}
+.iconbtn:hover{border-color:var(--line-strong);color:var(--text)}
+.iconbtn svg{width:16px;height:16px}
+:root[data-theme="light"] .icon-sun{display:none}
+:root[data-theme="dark"] .icon-moon{display:none}
+
+/* ---------- 布局 ---------- */
+.layout{display:grid;grid-template-columns:332px 1fr;gap:18px;padding:18px 24px 44px;max-width:1720px;margin:0 auto}
+.side{display:flex;flex-direction:column;gap:14px;position:sticky;top:74px;align-self:start;
+  max-height:calc(100vh - 92px);overflow:auto;padding-right:2px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-card);box-shadow:var(--shadow-card)}
+.card-pad{padding:16px 18px}
+.card h3{margin:0 0 12px;font-size:11px;letter-spacing:.08em;color:var(--text-3);text-transform:uppercase;font-weight:650}
+.content{min-width:0}
+.muted{color:var(--text-2);font-size:12px}
+.kv{display:flex;justify-content:space-between;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--line);font-size:12.5px}
+.kv:last-child{border-bottom:none}
+.kv span{color:var(--text-2)}
+.kv b{font-variant-numeric:tabular-nums;font-weight:600;font-family:var(--mono);font-size:12px}
+.kv b.good{color:var(--ok)}
+.kv b.bad{color:var(--err)}
+.dev{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:12.5px}
+.dev:last-child{border-bottom:none}
+.dev .d-dot{width:7px;height:7px;border-radius:50%;background:var(--text-3);flex:none}
+.dev.on .d-dot{background:var(--ok)}
+.dev .d-name{font-weight:600;font-size:12.5px}
+.dev .d-meta{margin-left:auto;font-size:11px;color:var(--text-3);text-align:right;font-variant-numeric:tabular-nums}
+.loglist{list-style:none;margin:0;padding:0;max-height:270px;overflow:auto;font-size:11.5px;font-family:var(--mono)}
+.loglist li{padding:4.5px 0;border-bottom:1px solid var(--line);display:flex;gap:9px;color:var(--text-2);align-items:baseline;min-width:0}
+.loglist li:last-child{border-bottom:none}
+.loglist li b{color:var(--accent);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1;font-family:var(--mono)}
+:root[data-theme=dark] .loglist li b{color:#8fb5ff}
+.loglist li span{flex:none;font-variant-numeric:tabular-nums}
+.loglist time{font-variant-numeric:tabular-nums;color:var(--text-3);flex:none;font-size:10.5px}
+
+/* ---------- 标签页 ---------- */
+.tabs{display:inline-flex;gap:2px;padding:3px;background:var(--surface-2);border:1px solid var(--line);border-radius:11px;margin-bottom:14px}
+.tab{background:transparent;border:none;color:var(--text-2);padding:6px 16px;border-radius:8px;font-size:12.5px;font-weight:600;
+  cursor:pointer;font-family:inherit;transition:all var(--speed)}
+.tab.active{background:var(--surface);color:var(--text);box-shadow:var(--shadow-card);border:1px solid var(--line)}
+.tabpane{display:none;animation:fade var(--speed) ease}
+.tabpane.active{display:block}
+@keyframes fade{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+
+/* ---------- 卡片 ---------- */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.live{padding:13px 16px 6px;position:relative}
+.live-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.live-name{font-size:12px;color:var(--text-3);font-weight:550}
+.live-name b{display:block;color:var(--text);font-size:13.5px;font-weight:650}
+.live-val{font-size:26px;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-.01em;line-height:1.15;display:inline-block;transition:transform .15s}
+.live-val.bump{transform:scale(1.04)}
+.live-unit{font-size:11.5px;color:var(--text-3);font-weight:500;margin-left:4px}
+.tag{display:inline-flex;align-items:center;gap:5px;font-size:11px;padding:2.5px 9px;border-radius:999px;font-weight:600;letter-spacing:.01em}
+.tag.s{background:var(--surface-2);color:var(--text-2);border:1px solid var(--line)}
+.tag.violet{background:var(--violet-subtle);color:var(--violet)}
+.tag.ok{background:var(--ok-subtle);color:var(--ok)}
+.tag.warn{background:var(--warn-subtle);color:var(--warn)}
+.series-path{font-size:10.5px;color:var(--text-3);font-family:var(--mono);opacity:.85}
+.chart{height:96px;margin-top:2px}
+.fc-line{padding:4px 0 8px;font-size:11.5px;color:var(--text-3)}
+.fc-line b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
+.anomtable{width:100%;border-collapse:collapse;font-size:12.5px}
+.anomtable th{color:var(--text-3);text-align:left;font-weight:600;font-size:10.5px;text-transform:uppercase;letter-spacing:.07em;padding:9px 12px;border-bottom:1px solid var(--line)}
+.anomtable td{padding:8px 12px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.anomtable tr:last-child td{border-bottom:none}
+.badge{display:inline-block;font-size:10.5px;padding:2px 8px;border-radius:999px;font-weight:600}
+.badge.spike{color:var(--err);background:var(--err-subtle)}
+.badge.level_shift{color:var(--warn);background:var(--warn-subtle)}
+.badge.gap{color:var(--violet);background:var(--violet-subtle)}
+.empty{padding:56px 20px;text-align:center;color:var(--text-3);border:1px dashed var(--line-strong);border-radius:var(--radius-card);font-size:13px;background:var(--surface)}
+.empty b{display:block;font-size:15px;color:var(--text);margin-bottom:5px;font-weight:650}
+@media (max-width:1100px){.layout{grid-template-columns:1fr}.side{position:static;max-height:none}.kpis{display:none}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><path d="M2 12h4l3-8 4 16 3-8h6" fill="none"/></svg></div>
+    <div class="brand-name">Veglia<small>MQTT5 订阅端</small></div>
+  </div>
+  <div class="kpis">
+    <div class="kpi"><span class="k-label">序列</span><span class="k-val" id="kSeries">0</span></div>
+    <div class="kpi"><span class="k-label">消息速率</span><span class="k-val"><span id="kRate">0</span><span class="k-unit">msg/min</span></span></div>
+    <div class="kpi"><span class="k-label">累计消息</span><span class="k-val" id="kTotal">0</span></div>
+    <div class="kpi"><span class="k-label">运行</span><span class="k-val" id="kUptime">0s</span></div>
+  </div>
+  <div class="conn" id="connPill"><span class="dot"></span><span id="connText">连接中…</span></div>
+  <button class="iconbtn" id="btnTheme" title="切换明暗主题" aria-label="切换主题">
+    <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z"/></svg>
+    <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+  </button>
+</header>
+
+<main class="layout">
+  <aside class="side">
+    <section class="card card-pad">
+      <h3>链路状态</h3>
+      <div class="kv"><span>Broker</span><b id="hBroker">—</b></div>
+      <div class="kv"><span>MQTT 订阅</span><b id="hSub">—</b></div>
+      <div class="kv"><span>分析端</span><b id="hAnalyzer">—</b></div>
+      <div class="kv"><span>版本</span><b>v1.0.0</b></div>
+    </section>
+    <section class="card card-pad">
+      <h3>设备</h3>
+      <div id="devList"><div class="muted">等待设备上报…</div></div>
+    </section>
+    <section class="card card-pad">
+      <h3>原始消息</h3>
+      <ul class="loglist" id="logList"></ul>
+    </section>
+  </aside>
+
+  <section class="content">
+    <nav class="tabs">
+      <button class="tab active" data-tab="live">实时数据</button>
+      <button class="tab" data-tab="analysis">分析结果</button>
+      <button class="tab" data-tab="anoms">异常事件</button>
+    </nav>
+
+    <div id="tab-live" class="tabpane active">
+      <div id="liveEmpty" class="empty"><b>等待 MQTT 消息</b>订阅 veglia/# 后，遥测将实时出现在这里</div>
+      <div id="liveGrid" class="grid"></div>
+    </div>
+
+    <div id="tab-analysis" class="tabpane">
+      <div id="anEmpty" class="empty"><b>分析端暂无结果</b>分析端建模完成后，模型摘要将在这里出现</div>
+      <div id="anGrid" class="grid"></div>
+    </div>
+
+    <div id="tab-anoms" class="tabpane">
+      <div class="card" style="padding:4px 6px">
+        <table class="anomtable">
+          <thead><tr><th>时间</th><th>序列</th><th>类型</th><th>值</th><th>期望</th><th>z</th></tr></thead>
+          <tbody id="anomBody"><tr><td colspan="6" class="muted" style="text-align:center;padding:30px">暂无异常</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+const $ = id => document.getElementById(id);
+const S = { cards:new Map(), ancards:new Map(), anomalies:[], counters:{}, ws:null };
+// ---------- 主题 ----------
+function chartColors() {
+  const dark = document.documentElement.dataset.theme === 'dark';
+  return {
+    dark, accent: dark ? '#4d8dff' : '#2463eb',
+    area: dark ? 'rgba(77,141,255,.16)' : 'rgba(36,99,235,.10)',
+    tipBg: dark ? 'rgba(20,23,28,.96)' : 'rgba(255,255,255,.98)',
+    tipBorder: dark ? 'rgba(236,239,243,.14)' : 'rgba(13,17,23,.10)',
+    tipText: dark ? '#eceff3' : '#0d1117',
+  };
+}
+$('btnTheme').addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem('veglia-theme', next); } catch (e) {}
+  for (const card of S.cards.values()) { card.chart.dispose(); card.chart = echarts.init(card.el.querySelector('.chart'), null, { renderer:'canvas' }); card.chart.setOption(miniChartOption()); card.chart.setOption({ series:[{data:card.data}] }); }
+});
+
+const api = async (path) => { const r = await fetch(path); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j; };
+const fmtUptime = s => s < 60 ? `${s.toFixed(0)}s` : s < 3600 ? `${Math.floor(s/60)}m${String(Math.floor(s%60)).padStart(2,'0')}s` : `${Math.floor(s/3600)}h${String(Math.floor(s%3600/60)).padStart(2,'0')}m`;
+const fmtTs = t => new Date(t*1000).toTimeString().slice(0,8);
+const fmtVal = (v, dec=2) => Math.abs(v) >= 1e6 ? v.toExponential(2) : Number(v).toFixed(Math.min(dec, 6));
+const fmtValFull = (v, dec=2) => Number(v).toFixed(Math.min(dec, 6));
+const shortName = series => { const p = series.split('/'); return p[2] || series; };
+
+// ---------- 实时卡片 ----------
+function ensureLiveCard(series, meta={}) {
+  let card = S.cards.get(series);
+  if (card) {
+    if (meta.label) {
+      card.el.querySelector('.live-name b').textContent = meta.label || shortName(series);
+      card.el.querySelector('.live-unit').textContent = meta.unit || '';
+      card.el.querySelector('.tag').textContent = meta.type === 'bool' ? '开关' : '遥测';
+      card.bool = meta.type === 'bool';
+    }
+    return card;
+  }
+  const el = document.createElement('div'); el.className = 'card live';
+  el.innerHTML = `<div class="live-head"><div class="live-name"><b>${meta.label || shortName(series)}</b>
+      <span class="series-path">${series}</span></div><span class="tag s">${meta.type==='bool'?'开关':'遥测'}</span></div>
+    <div><span class="live-val">—</span><span class="live-unit">${meta.unit||''}</span></div><div class="chart"></div>
+    <div class="fc-line">速率 — msg/min</div>`;
+  $('liveGrid').appendChild(el); $('liveEmpty').style.display = 'none';
+  const chart = echarts.init(el.querySelector('.chart'), null, { renderer:'canvas' });
+  chart.setOption(miniChartOption());
+  card = { el, chart, val:el.querySelector('.live-val'), rate:el.querySelector('.fc-line'), data:[], bool: meta.type==='bool' };
+  S.cards.set(series, card);
+  return card;
+}
+function miniChartOption() {
+  const C = chartColors();
+  return { animation:false, grid:{left:4,right:4,top:4,bottom:2},
+    tooltip:{ trigger:'axis', backgroundColor:C.tipBg, borderColor:C.tipBorder, textStyle:{color:C.tipText,fontSize:12},
+      extraCssText:'border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.12)', formatter: p => `${fmtTs(p[0].value[0])}<br/><b>${fmtVal(p[0].value[1])}</b>`},
+    xAxis:{type:'time', show:false, min:'dataMin', max:'dataMax'},
+    yAxis:{type:'value', scale:true, show:false},
+    series:[{type:'line', showSymbol:false, smooth:0.3, lineStyle:{width:1.8, color:C.accent},
+      areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:C.area},{offset:1,color:'rgba(0,0,0,0)'}])}, data:[]}] };
+}
+function pushPoints(batch) {
+  for (const [series, pts] of Object.entries(batch)) {
+    if (!pts.length) continue;
+    const card = S.cards.get(series); if (!card) continue;
+    for (const p of pts) card.data.push([p.t*1000, p.v]);
+    if (card.data.length > 300) card.data.splice(0, card.data.length - 300);
+    const last = pts[pts.length-1];
+    card.val.textContent = card.bool ? (last.v ? 'ON' : 'OFF') : fmtVal(last.v);
+    card.val.classList.add('bump'); setTimeout(()=>card.val.classList.remove('bump'), 160);
+  }
+  scheduleFlush();
+}
+let flushT = 0;
+function scheduleFlush(){ if (!flushT) flushT = setTimeout(flushCharts, 220); }
+function flushCharts(){ flushT = 0; for (const c of S.cards.values()) c.chart.setOption({ series:[{data:c.data}] }); }
+
+// ---------- 分析结果卡片 ----------
+function ensureAnCard(series) {
+  let card = S.ancards.get(series);
+  if (card) return card;
+  const el = document.createElement('div'); el.className = 'card live';
+  el.innerHTML = `<div class="live-head"><div class="live-name"><b>${shortName(series)}</b>
+      <span class="series-path">${series}</span></div><span class="tag violet">模型</span></div>
+    <div class="fc-line" data-model style="padding:8px 0 10px;font-size:12.5px;line-height:1.7">等待分析端模型…</div>`;
+  $('anGrid').appendChild(el); $('anEmpty').style.display = 'none';
+  card = { el, modelEl:el.querySelector('[data-model]'), tag:el.querySelector('.tag') };
+  S.ancards.set(series, card);
+  return card;
+}
+function applyModel(series, m) {
+  const card = ensureAnCard(series);
+  if (!m || typeof m !== 'object') return;
+  if (m.state !== 'ok') { card.modelEl.innerHTML = `<span class="muted">采集中（${m.n ?? '—'} 点）…</span>`; return; }
+  const per = (m.periods||[]).map(p => `${fmtVal(p.period, p.period < 100 ? 2 : 1)}s`).join(' + ') || '无';
+  const C = chartColors();
+  const r2c = m.r2 >= 0.9 ? 'var(--ok)' : m.r2 >= 0.6 ? C.accent : 'var(--warn)';
+  card.modelEl.innerHTML = `R² <b style="color:${r2c}">${fmtVal(m.r2,4)}</b> · σ ${fmtVal(m.sigma,3)} · 周期 ${per}
+    · 趋势 ${fmtVal(m.trend_per_hour,2)}/h · AR(1) φ ${fmtVal(m.phi,2)} · 预测 ${(m.horizon_s/60).toFixed(1)} min`;
+  if (m.r2 >= 0.8) { card.tag.textContent = '高拟合'; card.tag.className = 'tag ok'; }
+  else if (m.r2 >= 0.5) { card.tag.textContent = '中等拟合'; card.tag.className = 'tag violet'; }
+  else { card.tag.textContent = '弱结构'; card.tag.className = 'tag warn'; }
+}
+
+// ---------- 设备 / 日志 / 异常 ----------
+function renderDevices(devices) {
+  const box = $('devList');
+  if (!devices || !devices.length) { box.innerHTML = '<div class="muted">等待设备上报…</div>'; return; }
+  box.innerHTML = devices.map(d => {
+    const st = d.status || {}; const on = st.online !== false;
+    return `<div class="dev ${on?'on':''}"><span class="d-dot"></span>
+      <div><div class="d-name">${st.device || d.key}</div><div class="muted">${st.region||''} · ${st.mode||''} · ${st.metrics??'—'} 指标</div></div>
+      <div class="d-meta">${on ? '在线' : '离线'}</div></div>`;
+  }).join('');
+}
+function renderLog(entries) {
+  const ul = $('logList');
+  ul.innerHTML = entries.map(e => `<li><time>${fmtTs(e.t)}</time><b>${(e.topic||'').replace(/^veglia\//,'')}</b><span>${fmtVal(e.value??0)}</span></li>`).join('');
+  while (ul.children.length > 40) ul.lastChild.remove();
+}
+function addAnomaly(a) {
+  S.anomalies.unshift(a); if (S.anomalies.length > 200) S.anomalies.pop();
+  renderAnoms();
+}
+function renderAnoms() {
+  const tb = $('anomBody');
+  if (!S.anomalies.length) { tb.innerHTML = '<tr><td colspan="6" class="muted" style="text-align:center;padding:30px">暂无异常</td></tr>'; return; }
+  tb.innerHTML = S.anomalies.slice(0, 100).map(a => `<tr><td>${new Date((a.ts||0)*1000).toLocaleTimeString()}</td><td class="series-path">${a.series||''}</td>
+    <td><span class="badge ${a.kind}">${a.kind}</span></td><td>${fmtValFull(a.value??0)}</td><td>${fmtValFull(a.expected??0)}</td><td>${a.z ?? '—'}</td></tr>`).join('');
+}
+
+// ---------- WS ----------
+function connectWS() {
+  const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'); S.ws = ws;
+  ws.onmessage = e => { const m = JSON.parse(e.data);
+    if (m.type === 'hello') { applyState(m); }
+    else if (m.type === 'sample') pushPoints(m.points||{});
+    else if (m.type === 'model') applyModel(m.series, m.data);
+    else if (m.type === 'anomaly') addAnomaly({...(m.data||{}), series:m.series});
+    else if (m.type === 'log') renderLogLatest(m.entry);
+    else if (m.type === 'device') api('/api/state').then(applyState).catch(()=>{});
+    else if (m.type === 'analyzer_health') { const h = m.health||{};
+      $('hAnalyzer').textContent = h.online ? `在线 · ${h.series??'—'} 序列` : '离线';
+      $('hAnalyzer').className = h.online ? 'good' : 'bad'; }
+  };
+  ws.onclose = () => setTimeout(connectWS, 1500);
+  ws.onerror = () => ws.close();
+}
+let logBuf = [];
+function renderLogLatest(entry) {
+  if (!entry) return;
+  logBuf.unshift(entry); if (logBuf.length > 40) logBuf.pop();
+  const ul = $('logList');
+  const li = document.createElement('li');
+  li.innerHTML = `<time>${fmtTs(entry.t)}</time><b>${(entry.topic||'').replace(/^veglia\//,'')}</b><span>${fmtVal(entry.value??0)}</span>`;
+  ul.prepend(li); while (ul.children.length > 40) ul.lastChild.remove();
+}
+function applyState(st) {
+  for (const s of st.series||[]) {
+    const card = ensureLiveCard(s.series, s);
+    if (s.model) applyModel(s.series, s.model);
+    card.rate.textContent = `速率 ${s.rate_per_min ?? 0} msg/min`;
+  }
+  renderDevices(st.devices);
+  if (st.counters) {
+    if (S.counters && S._snapAt) {
+      const dt = (Date.now() - S._snapAt) / 1000;
+      const dv = (st.counters.ingest_total||0) - (S.counters.ingest_total||0);
+      if (dt > 0.5 && dv >= 0) { S._gRate = Math.round(dv / dt * 60); $('kRate').textContent = S._gRate.toLocaleString(); }
+    }
+    S.counters = st.counters; S._snapAt = Date.now();
+    $('kTotal').textContent = (st.counters.ingest_total||0).toLocaleString();
+    $('kUptime').textContent = fmtUptime(st.counters.uptime_s||0);
+  }
+  $('kSeries').textContent = (st.series||[]).length;
+  if (st.health) { const h = st.health;
+    $('hAnalyzer').textContent = h.online ? `在线 · ${h.series ?? '—'} 序列` : '离线';
+    $('hAnalyzer').className = h.online ? 'good' : 'bad';
+  }
+}
+
+// ---------- 启动 ----------
+(async () => {
+  try {
+    const st = await api('/api/state'); applyState(st);
+    const log = await api('/api/log?limit=40'); renderLog(log.log||[]);
+    for (const s of (st.series||[])) {
+      const h = await api(`/api/series/${encodeURIComponent(s.series)}/history?limit=300`).catch(()=>null);
+      if (h && h.points && h.points.length) pushPoints({[s.series]: h.points});
+    }
+  } catch (e) { $('liveEmpty').innerHTML = `<b>无法连接订阅端 API</b>${e.message}`; }
+  connectWS();
+})();
+for (const t of document.querySelectorAll('.tab')) t.addEventListener('click', () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t));
+  document.querySelectorAll('.tabpane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + t.dataset.tab));
+});
+setInterval(() => {
+  if (S.counters && S._snapAt) {
+    $('kUptime').textContent = fmtUptime(S.counters.uptime_s + (Date.now() - S._snapAt) / 1000);
+    if (S._gRate !== undefined) $('kRate').textContent = S._gRate.toLocaleString();
+  }
+  api('/api/state').then(applyState).catch(()=>{});
+  api('/api/health').then(h => {
+    $('hBroker').textContent = h.broker || '—';
+    $('hSub').textContent = h.connected ? 'veglia/# 已订阅' : '重连中…';
+    $('hSub').className = h.connected ? 'good' : 'bad';
+    const pill = $('connPill'); pill.classList.toggle('ok', h.connected); pill.classList.toggle('err', !h.connected);
+    $('connText').textContent = h.connected ? 'MQTT 已订阅' : 'MQTT 重连中…';
+  }).catch(()=>{});
+}, 2000);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+# ---- Build outputs ----
+publisher/build*/
+subscriber/build/
+analyzer/build/
+analyzer/dist/
+release/dist/
+release/.stage/
+.cache/
+*.o
+*.a
+
+# ---- Python ----
+.venv/
+.venv*/
+**/__pycache__/
+**/.pytest_cache/
+*.py[cod]
+*.egg-info/
+
+# ---- Runtime data ----
+*.db
+*.db-wal
+*.db-shm
+analyzer/data/
+
+# ---- OS / IDE ----
+.DS_Store
+.idea/
+.vscode/
