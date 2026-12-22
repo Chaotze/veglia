@@ -320,6 +320,29 @@ build_shell_linux() { # <arch amd64|aarch64> <outfile>
   " /out/shell "$out" || return 1
 }
 
+build_winres() { # <arch amd64|aarch64> <out.o>
+  local a="$1" out="$2"
+  local ico="$SHARED/assets/icons/veglia.ico"
+  [ -s "$ico" ] || return 1
+  local rc="$out.rc"
+  printf '1 ICON "%s"\n' "$ico" > "$rc"
+  zig rc "$rc" "$out" >/dev/null 2>&1 || { rm -f "$rc"; return 1; }
+  rm -f "$rc"
+  if [ "$a" = aarch64 ]; then
+    # zig rc 只产出 x86_64 COFF 资源对象；资源段与架构无关，改 machine 字段即可链接进 arm64
+    python3 - "$out" <<'PY' || return 1
+import struct, sys
+p = sys.argv[1]
+b = bytearray(open(p, "rb").read())
+if struct.unpack_from("<H", b, 0)[0] != 0x8664:
+    sys.exit(1)
+struct.pack_into("<H", b, 0, 0xAA64)
+open(p, "wb").write(b)
+PY
+  fi
+  return 0
+}
+
 build_shell_windows() { # <arch amd64|aarch64> <outfile>
   local a="$1" out="$2"
   have zig || return 1
@@ -327,12 +350,14 @@ build_shell_windows() { # <arch amd64|aarch64> <outfile>
   local tgt="x86_64-windows-gnu"; [ "$a" = aarch64 ] && tgt="aarch64-windows-gnu"
   local libarch="x64"; [ "$a" = aarch64 ] && libarch="arm64"
   local sdk="$ROOT/.cache/webview2"
+  build_winres "$a" "$out.res.o" || return 1
   zig c++ -target "$tgt" -std=c++17 -O2 -DWEBVIEW_STATIC -I"$THIRD/webview/include" \
     -I"$sdk/build/native/include" -I"$sdk/shim" -c "$THIRD/webview/src/webview.cc" -o "$out.wv.o" 2>/dev/null || return 1
   zig cc -target "$tgt" -O2 -I"$THIRD/webview/include" -c "$DESK/shell.c" -o "$out.sh.o" 2>/dev/null || return 1
-  zig c++ -target "$tgt" -o "$out" "$out.sh.o" "$out.wv.o" "$sdk/build/native/$libarch/WebView2LoaderStatic.lib" \
+  zig c++ -target "$tgt" -o "$out" "$out.sh.o" "$out.wv.o" "$out.res.o" \
+    "$sdk/build/native/$libarch/WebView2LoaderStatic.lib" \
     -lole32 -lshell32 -ladvapi32 -luser32 -lgdi32 -loleaut32 -luuid -lversion -lshlwapi -lws2_32 -static 2>/dev/null || return 1
-  rm -f "$out.wv.o" "$out.sh.o"
+  rm -f "$out.wv.o" "$out.sh.o" "$out.res.o"
   return 0
 }
 
