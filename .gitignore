@@ -15,6 +15,7 @@ release/.stage/
 **/__pycache__/
 **/.pytest_cache/
 *.py[cod]
+*.spec
 *.egg-info/
 
 # ---- Runtime data ----

@@ -26,6 +26,7 @@ release/
 **/__pycache__/
 **/.pytest_cache/
 *.py[cod]
+*.spec
 .venv/
 **/.venv*/
 *.egg-info/

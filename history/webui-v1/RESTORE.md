@@ -6,7 +6,7 @@
 
 ```bash
 cp history/webui-v1/publisher-index.html  publisher/web/index.html
-cp history/webui-v1/analyzer-index.html   analyzer/analyzer/web/index.html
+cp history/webui-v1/analyzer-index.html   analyzer/web/index.html
 cp history/webui-v1/subscriber-index.html subscriber/web/index.html
 # 容器生效：docker compose build publisher analyzer subscriber && docker compose up -d
 ```
