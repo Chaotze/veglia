@@ -103,6 +103,44 @@ static int exe_relative_web(char *out, size_t n) {
   return 0;
 }
 
+// 源码布局：可执行文件在 publisher/build*/ 下，web 位于 ../../publisher/web（或 ../web）
+static int exe_relative_web2(char *out, size_t n) {
+  char dir[1024], cand[1200], idx[1300];
+  if (exe_dir(dir, sizeof dir) != 0) return -1;
+  const char *ups[] = {"../../publisher/web", "../web", "../../web"};
+  for (int i = 0; i < 3; i++) {
+    snprintf(cand, sizeof cand, "%s%c%s", dir,
+#ifdef _WIN32
+             '\\',
+#else
+             '/',
+#endif
+             ups[i]);
+    snprintf(idx, sizeof idx, "%s%cindex.html", cand,
+#ifdef _WIN32
+             '\\'
+#else
+             '/'
+#endif
+    );
+    if (access(idx, R_OK) == 0) {
+      // 解析 ".."：mongoose 的静态服务会拒绝含 ".." 的根路径
+      char resolved[2048];
+#ifdef _WIN32
+      if (_fullpath(resolved, cand, sizeof resolved)) {
+#else
+      if (realpath(cand, resolved)) {
+#endif
+        snprintf(out, n, "%s", resolved);
+      } else {
+        snprintf(out, n, "%s", cand);
+      }
+      return 0;
+    }
+  }
+  return -1;
+}
+
 static int find_sample_dir(const char *explicit_dir, char *out, size_t n) {
   const char *cands[6];
   int nc = 0;
@@ -279,7 +317,7 @@ int main(int argc, char **argv) {
     webui = !off;
   }
 
-  // 未显式指定 --root 时：先看 cwd/web，再找可执行文件旁的 web/
+  // 未显式指定 --root 时：先看 cwd/web，再找可执行文件旁的 web/ 或源码布局的 ../web
   static char web_fallback[1200];
   if (!strcmp(root, "web")) {
     char idx[1024];
@@ -290,8 +328,12 @@ int main(int argc, char **argv) {
              '/'
 #endif
     );
-    if (access(idx, R_OK) != 0 && exe_relative_web(web_fallback, sizeof web_fallback) == 0) {
-      root = web_fallback;
+    if (access(idx, R_OK) != 0) {
+      if (exe_relative_web(web_fallback, sizeof web_fallback) == 0) {
+        root = web_fallback;
+      } else if (exe_relative_web2(web_fallback, sizeof web_fallback) == 0) {
+        root = web_fallback;
+      }
     }
   }
 
