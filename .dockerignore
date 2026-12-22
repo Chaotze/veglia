@@ -12,7 +12,6 @@ history/
 README.md
 README.zh-CN.md
 k8s/
-mosquitto/
 
 # ---- Build outputs / caches ----
 publisher/build*/
