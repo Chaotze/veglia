@@ -64,6 +64,13 @@ host_os() {
 }
 HOST_OS="$(host_os)"
 
+PYTHON=""
+for _py in python3 python; do have "$_py" && { PYTHON="$_py"; break; }; done
+# 原生 Windows 工具不认 MSYS 风格路径（/d/...），统一经 cygpath 转换
+npath() {
+  if [ "$HOST_OS" = windows ] && have cygpath; then cygpath -w "$1"; else printf '%s' "$1"; fi
+}
+
 # 各端 UI 根目录 / 端口 / 显示名
 webdir() { case "$1" in publisher) echo "$PUB/web";; analyzer) echo "$ANA/web";; subscriber) echo "$SUB/web";; esac; }
 defport() { case "$1" in publisher) echo 3881;; analyzer) echo 3882;; subscriber) echo 3883;; esac; }
@@ -192,7 +199,7 @@ build_pub_backend() { # <plat> <arch> <outfile>
 # ---------------- 分析端后端（PyInstaller） ----------------
 pyi_args() { # <sep :|;>
   local sep="$1"
-  echo "--noconfirm --clean --onefile --name veglia-analyzer --paths $ANA/analyzer --add-data $ANA/web${sep}web --add-data $SHARED/VERSION${sep}. --collect-submodules uvicorn --collect-submodules aiomqtt --collect-submodules paho --hidden-import uvicorn.logging --hidden-import uvicorn.loops.auto --hidden-import uvicorn.loops.uvloop --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.protocols.http.h11_impl --hidden-import uvicorn.protocols.websockets.auto --hidden-import uvicorn.protocols.websockets.websockets_impl --hidden-import uvicorn.lifespan.on $ANA/entry.py"
+  echo "--noconfirm --clean --onefile --name veglia-analyzer --paths $(npath "$ANA/analyzer") --add-data $(npath "$ANA/web")${sep}web --add-data $(npath "$SHARED/VERSION")${sep}. --collect-submodules uvicorn --collect-submodules aiomqtt --collect-submodules paho --hidden-import uvicorn.logging --hidden-import uvicorn.loops.auto --hidden-import uvicorn.loops.uvloop --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.protocols.http.h11_impl --hidden-import uvicorn.protocols.websockets.auto --hidden-import uvicorn.protocols.websockets.websockets_impl --hidden-import uvicorn.lifespan.on $(npath "$ANA/entry.py")"
 }
 
 build_ana_backend() { # <plat> <arch> <outfile>
@@ -228,13 +235,13 @@ build_ana_backend() { # <plat> <arch> <outfile>
       fi
       local venv="$ANA/.venv-build-win-$a"
       rm -rf "$venv"
-      uv venv --python 3.12 "$venv" >/dev/null 2>&1 || return 1
-      uv pip install --python "$venv/Scripts/python.exe" -e "$ANA" pyinstaller >/dev/null 2>&1 || return 1
+      uv venv --python 3.12 "$(npath "$venv")" >/dev/null 2>&1 || return 1
+      uv pip install --python "$(npath "$venv/Scripts/python.exe")" -e "$(npath "$ANA")" pyinstaller >/dev/null 2>&1 || return 1
       local work="$STAGE_ROOT/.pyi-$p-$a"
       rm -rf "$work"; mkdir -p "$work"
       # shellcheck disable=SC2046
       ( cd "$ANA" && "$venv/Scripts/python.exe" -m PyInstaller $(pyi_args ';') \
-          --distpath "$work/dist" --workpath "$work/build" --specpath "$work/spec" >/dev/null 2>&1 ) || return 1
+          --distpath "$(npath "$work/dist")" --workpath "$(npath "$work/build")" --specpath "$(npath "$work/spec")" >/dev/null 2>&1 ) || return 1
       cp "$work/dist/veglia-analyzer.exe" "$out" || return 1
       rm -rf "$work" ;;
     linux)
@@ -286,7 +293,8 @@ ensure_webview2_sdk() {
   [ -f "$d/build/native/include/WebView2.h" ] && [ -f "$d/shim/EventToken.h" ] && return 0
   mkdir -p "$d"
   have curl || return 1
-  ( cd "$d" && curl -sL -o wv2.zip "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/$WV2_VER" --max-time 180 && unzip -oq wv2.zip ) || return 1
+  ( cd "$d" && curl -sL -o wv2.zip "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/$WV2_VER" --max-time 180 \
+      && [ -n "$PYTHON" ] && "$PYTHON" -m zipfile -e wv2.zip . ) || return 1
   mkdir -p "$d/shim"
   printf '%s\n' '#ifndef __eventtoken_h__' '#define __eventtoken_h__' \
     'typedef struct EventRegistrationToken { __int64 value; } EventRegistrationToken;' '#endif' > "$d/shim/EventToken.h"
@@ -322,15 +330,16 @@ build_shell_linux() { # <arch amd64|aarch64> <outfile>
 
 build_winres() { # <arch amd64|aarch64> <out.o>
   local a="$1" out="$2"
-  local ico="$SHARED/assets/icons/veglia.ico"
-  [ -s "$ico" ] || return 1
+  local ico; ico="$(npath "$SHARED/assets/icons/veglia.ico")"
+  [ -s "$SHARED/assets/icons/veglia.ico" ] || return 1
   local rc="$out.rc"
   printf '1 ICON "%s"\n' "$ico" > "$rc"
-  zig rc "$rc" "$out" >/dev/null 2>&1 || { rm -f "$rc"; return 1; }
+  zig rc "$(npath "$rc")" "$(npath "$out")" >/dev/null 2>&1 || { rm -f "$rc"; return 1; }
   rm -f "$rc"
   if [ "$a" = aarch64 ]; then
     # zig rc 只产出 x86_64 COFF 资源对象；资源段与架构无关，改 machine 字段即可链接进 arm64
-    python3 - "$out" <<'PY' || return 1
+    [ -n "$PYTHON" ] || return 1
+    "$PYTHON" - "$(npath "$out")" <<'PY' || return 1
 import struct, sys
 p = sys.argv[1]
 b = bytearray(open(p, "rb").read())
@@ -486,12 +495,14 @@ pkg_windows_zip() { # <end> <arch> <launcher> <backend>
   cp -R "$(webdir "$e")" "$res/web"
   [ "$e" = publisher ] && cp -R "$EX" "$res/examples"
   find "$res" -name '.DS_Store' -delete 2>/dev/null || true
-  python3 "$ROOT/scripts/pack-windows.py" "$launcher" "$backend" "$res" "$stage/veglia-$e.exe" || return 1
+  [ -n "$PYTHON" ] || { warn "$e windows ${a}：未找到 Python，跳过打包"; return 1; }
+  "$PYTHON" "$(npath "$ROOT/scripts/pack-windows.py")" "$(npath "$launcher")" "$(npath "$backend")" \
+    "$(npath "$res")" "$(npath "$stage/veglia-$e.exe")" || return 1
   rm -rf "$res"
   render_readme "$e" "$stage/README.txt"
   local name="veglia-$e-windows-$a.zip"
   rm -f "$DIST/$name"
-  ( cd "$stage" && zip -qr "$DIST/$name" "veglia-$e.exe" README.txt ) || return 1
+  ( cd "$stage" && "$PYTHON" -m zipfile -c "$(npath "$DIST/$name")" "veglia-$e.exe" README.txt ) || return 1
   ok "$name"
 }
 
