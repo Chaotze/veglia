@@ -12,7 +12,8 @@ import (
 	"github.com/eclipse/paho.golang/paho"
 )
 
-const Version = "1.0.0"
+// Version 由构建时 -ldflags "-X main.Version=..." 注入，默认值仅作源码回退
+var Version = "0.0.0-dev"
 
 func RunMQTT(ctx context.Context, c *Config, hub *Hub) (*autopaho.ConnectionManager, error) {
 	u, err := url.Parse(fmt.Sprintf("mqtt://%s:%d", c.MQTTHost, c.MQTTPort))

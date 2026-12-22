@@ -19,8 +19,9 @@ BUILD   ?= build
 ARCH    ?=
 ARCH_FLAG := $(if $(ARCH),-arch $(ARCH),)
 MG      := ../third_party/mongoose
+VEGLIA_VERSION := $(shell cat ../shared/VERSION 2>/dev/null || echo 0.0.0-dev)
 WV      := ../third_party/webview
-CFLAGS  := -O2 -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Wno-unused-parameter $(ARCH_FLAG) -I$(MG) -Isrc
+CFLAGS  := -O2 -std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Wno-unused-parameter $(ARCH_FLAG) -I$(MG) -Isrc -DVEGLIA_VERSION=\"$(VEGLIA_VERSION)\"
 ifeq ($(WEBVIEW),1)
   CFLAGS += -DVEGLIA_GUI -I$(WV)/include
 endif
@@ -45,7 +46,7 @@ ifeq ($(UNAME_S),Darwin)
 GUI_CFLAGS :=
 GUI_LIBS   := -framework WebKit -ldl
 # 应用图标：把 Info.plist 与 .icns 作为 __TEXT 段嵌入可执行文件（Finder/程序坞显示图标）
-ICON_ICNS := assets/Veglia.icns
+ICON_ICNS := ../shared/assets/icons/Veglia.icns
 ICON_PLIST := $(BUILD)/Info.plist
 ICON_LDFLAGS := -sectcreate __TEXT __info_plist $(ICON_PLIST) -sectcreate __TEXT __ICON $(ICON_ICNS)
 else
@@ -56,8 +57,8 @@ endif
 $(BUILD)/webview.o: $(WV)/src/webview.cc | $(BUILD)
 	$(CXX) $(ARCH_FLAG) -std=c++17 -O2 -DWEBVIEW_STATIC $(GUI_CFLAGS) -I$(WV)/include -c $< -o $@
 
-$(BUILD)/Info.plist: assets/Info.plist | $(BUILD)
-	cp $< $@
+$(BUILD)/Info.plist: ../shared/assets/Info.plist | $(BUILD)
+	sed 's/__VEGLIA_VERSION__/$(VEGLIA_VERSION)/g' $< > $@
 
 $(BUILD)/publisher: $(OBJS) $(BUILD)/webview.o $(ICON_PLIST) $(ICON_ICNS)
 	$(CXX) $(ARCH_FLAG) $(ICON_LDFLAGS) -o $@ $(OBJS) $(BUILD)/webview.o $(GUI_LIBS) -lpthread
@@ -67,7 +68,7 @@ $(BUILD)/publisher: $(OBJS)
 endif
 
 run: all
-	$(BUILD)/publisher --no-gui --root web --sample-dir ../examples
+	$(BUILD)/publisher --no-webui --root web --sample-dir ../examples
 
 docker:
 	$(MAKE) WEBVIEW=0

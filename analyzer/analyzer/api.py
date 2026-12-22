@@ -16,21 +16,21 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import model
-from .service import Service
+from .service import Service, VERSION
 
 log = logging.getLogger("veglia.analyzer")
 
 
 def default_web_root() -> Path:
-    """包内 web/；PyInstaller 冻结后位于 _MEIPASS/web（release.pyi 以 --add-data 打入）。"""
+    """源码布局为 analyzer/web/；PyInstaller 冻结后位于 _MEIPASS/web（--add-data 打入）。"""
     if getattr(sys, "frozen", False):
         base = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
         return base / "web"
-    return Path(__file__).parent / "web"
+    return Path(__file__).resolve().parents[1] / "web"
 
 
 def create_app(service: Service, web_root: str = "") -> FastAPI:
-    app = FastAPI(title="Veglia Analyzer", version="1.0.0", docs_url=None, redoc_url=None)
+    app = FastAPI(title="Veglia Analyzer", version=VERSION, docs_url=None, redoc_url=None)
     root = Path(web_root) if web_root else default_web_root()
 
     @app.get("/api/health")

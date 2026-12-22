@@ -26,7 +26,15 @@ from .store import Store
 
 log = logging.getLogger("veglia.analyzer")
 
-VERSION = "1.0.0"
+def _read_version() -> str:
+    try:
+        from pathlib import Path
+        return (Path(__file__).resolve().parents[2] / "shared" / "VERSION").read_text().strip()
+    except Exception:
+        return "0.0.0-dev"
+
+
+VERSION = _read_version()
 VALID_IDENT = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
 
 TELEMETRY_FILTER = "$share/analyzers/veglia/+/+/+"

@@ -4,9 +4,9 @@
 <dict>
   <key>CFBundleName</key><string>Veglia</string>
   <key>CFBundleDisplayName</key><string>Veglia 发布端</string>
-  <key>CFBundleIdentifier</key><string>io.veglia.publisher</string>
-  <key>CFBundleVersion</key><string>1.0.0</string>
-  <key>CFBundleShortVersionString</key><string>1.0.0</string>
+  <key>CFBundleIdentifier</key><string>cn.chaotze.veglia.publisher</string>
+  <key>CFBundleVersion</key><string>__VEGLIA_VERSION__</string>
+  <key>CFBundleShortVersionString</key><string>__VEGLIA_VERSION__</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>veglia-publisher</string>
   <key>CFBundleIconFile</key><string>Veglia</string>

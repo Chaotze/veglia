@@ -1,9 +1,9 @@
 [project]
 name = "veglia-analyzer"
-version = "1.0.0"
+dynamic = ["version"]
 description = "Veglia 数据分析端：MQTT5 订阅、本地存储、自适应预测"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
@@ -20,6 +20,11 @@ veglia-analyzer = "analyzer.__main__:main"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+source = "regex"
+path = "../shared/VERSION"
+pattern = '^(?P<version>[0-9]+\.[0-9]+\.[0-9]+.*)$'
 
 [tool.hatch.build.targets.wheel]
 packages = ["analyzer"]

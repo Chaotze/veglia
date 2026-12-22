@@ -10,7 +10,9 @@
 #include <string.h>
 #include <time.h>
 
-#define VEGLIA_VERSION "1.0.0"
+#ifndef VEGLIA_VERSION
+#define VEGLIA_VERSION "0.0.0-dev"
+#endif
 
 // 墙钟时间（epoch 秒，含小数）
 double now_s(void);
