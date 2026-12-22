@@ -194,7 +194,7 @@ cd subscriber && go build -o build/subscriber . && ./build/subscriber   # :3883
 ./release/release.sh --matrix        # 打印 30 项矩阵
 ./release/release.sh                 # 构建本机可产出的全部项
 ./release/release.sh subscriber      # 仅某一端
-SKIP_LINUX=1 ./release/release.sh    # 跳过依赖 Docker 的 Linux 项
+VEGLIA_SKIP_LINUX=1 ./release/release.sh  # 跳过依赖 Docker 的 Linux 项
 ```
 
 | 平台 | 命令行 | 图形化 |
@@ -204,8 +204,8 @@ SKIP_LINUX=1 ./release/release.sh    # 跳过依赖 Docker 的 Linux 项
 | **Windows** | `veglia-<端>-windows-<架构>.zip`（单 exe 二合一） | 同左 |
 
 产物输出到 `release/dist/`。交叉编译使用 `clang -arch`（macOS）、`zig cc` + WebView2 SDK（Windows）、
-Docker/`buildx`（Linux）。需要 Windows 宿主冻结 Python 的分析端 Windows 项由
-[GitHub Actions](.github/workflows/release.yml) 补齐。
+Docker/`buildx`（Linux）。分析端 Windows 项需要同架构的 Windows 宿主冻结 Python，由
+[GitHub Actions](.github/workflows/release.yml) 补齐（x64 用 `windows-latest`，arm64 用 `windows-11-arm`）。
 
 ## 数据协议
 

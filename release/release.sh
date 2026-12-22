@@ -11,7 +11,7 @@
 #   ./release.sh                       # 构建全部可产出项
 #   ./release.sh publisher subscriber  # 仅指定端
 #   ./release.sh --matrix              # 只打印 30 项产出矩阵（不构建）
-#   SKIP_LINUX=1 ./release.sh          # 跳过需要 Docker 的 Linux 项
+#   VEGLIA_SKIP_LINUX=1 ./release.sh  # 跳过需要 Docker 的 Linux 项（兼容 SKIP_LINUX）
 #   VEGLIA_PLATFORMS="macos" VEGLIA_ARCHS="aarch64" ./release.sh
 #
 # 产物命名（release/dist/）：
@@ -45,7 +45,7 @@ ARCHS=(amd64 aarch64)
 if [ -n "${VEGLIA_PLATFORMS:-}" ]; then read -r -a PLATFORMS <<< "$VEGLIA_PLATFORMS"; fi
 if [ -n "${VEGLIA_ARCHS:-}" ]; then read -r -a ARCHS <<< "$VEGLIA_ARCHS"; fi
 
-SKIP_LINUX="${SKIP_LINUX:-0}"
+SKIP_LINUX="${VEGLIA_SKIP_LINUX:-${SKIP_LINUX:-0}}"
 ARGS=("$@")
 
 mkdir -p "$DIST"
@@ -232,6 +232,12 @@ build_ana_backend() { # <plat> <arch> <outfile>
     windows)
       if [ "$HOST_OS" != windows ]; then
         warn "analyzer windows-${a}：需在 Windows runner 上冻结 Python，本机跳过"; return 1
+      fi
+      # PyInstaller 只能冻结宿主架构；交叉架构需要 arm64 原生 runner
+      local hostarch; hostarch="$(uname -m)"
+      if { [ "$a" = amd64 ] && [ "$hostarch" != x86_64 ] && [ "$hostarch" != amd64 ]; } || \
+         { [ "$a" = aarch64 ] && [ "$hostarch" != aarch64 ] && [ "$hostarch" != arm64 ]; }; then
+        warn "analyzer windows-${a}：PyInstaller 无法从 ${hostarch} 交叉冻结，需原生 ${a} runner，跳过"; return 1
       fi
       local venv="$ANA/.venv-build-win-$a"
       rm -rf "$venv"

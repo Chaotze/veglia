@@ -201,7 +201,7 @@ One script builds the full matrix — 3 ends × (macOS 2 forms + Linux 2 forms +
 ./release/release.sh --matrix        # print the 30-item matrix
 ./release/release.sh                 # build everything available locally
 ./release/release.sh subscriber      # a single end
-SKIP_LINUX=1 ./release/release.sh    # skip Docker-backed Linux items
+VEGLIA_SKIP_LINUX=1 ./release/release.sh  # skip Docker-backed Linux items
 ```
 
 | Platform | CLI | Graphical |
@@ -211,8 +211,9 @@ SKIP_LINUX=1 ./release/release.sh    # skip Docker-backed Linux items
 | **Windows** | `veglia-<end>-windows-<arch>.zip` (single dual-mode exe) | same |
 
 Artifacts land in `release/dist/`. Cross-compilation uses `clang -arch` (macOS), `zig cc` + WebView2 SDK
-(Windows) and Docker/`buildx` (Linux). Windows analyzer items need a Windows host to freeze Python and are
-filled in by [GitHub Actions](.github/workflows/release.yml).
+(Windows) and Docker/`buildx` (Linux). Windows analyzer items need a Windows host of the matching
+architecture to freeze Python and are filled in by [GitHub Actions](.github/workflows/release.yml)
+(x64 on `windows-latest`, arm64 on `windows-11-arm`).
 
 ## Protocol
 
