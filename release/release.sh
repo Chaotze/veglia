@@ -148,7 +148,7 @@ docker_build() {
   have docker || return 1
   local cid
   if docker run --rm --platform "$plat" -v "$ROOT":/src "$img" cat /src/shared/VERSION >/dev/null 2>&1; then
-    cid="$(docker create --platform "$plat" -v "$ROOT":/src -w /src "$img" bash -lc "$script" 2>/dev/null)" || return 1
+    cid="$(docker create --platform "$plat" -v "$ROOT":/src -w /src "$img" bash -lc "$script")" || { echo "[release] docker create failed ($img $plat)" >&2; return 1; }
   else
     # 绑定挂载不可用（如 macOS 上目录权限受限）：打包源码后 docker cp 进容器解压
     local tarball
@@ -158,8 +158,9 @@ docker_build() {
       --exclude='release/dist' --exclude='release/.stage' --exclude='.cache' \
       --exclude='__pycache__' --exclude='.DS_Store' --exclude='history' --exclude='docs' \
       -C "$ROOT" shared publisher analyzer subscriber third_party desktop examples config scripts release 2>/dev/null
-    cid="$(docker create --platform "$plat" -w / "$img" bash -lc "set -e; mkdir -p /src && tar -xf /tmp/veglia-src.tar -C /src && cd /src && $script" 2>/dev/null)"
+    cid="$(docker create --platform "$plat" -w / "$img" bash -lc "set -e; mkdir -p /src && tar -xf /tmp/veglia-src.tar -C /src && cd /src && $script")"
     if [ -z "$cid" ] || ! docker cp "$tarball" "$cid":/tmp/veglia-src.tar >/dev/null 2>&1; then
+      echo "[release] docker create/cp failed ($img $plat)" >&2
       rm -f "$tarball"; [ -n "$cid" ] && docker rm -f "$cid" >/dev/null 2>&1; return 1
     fi
     rm -f "$tarball"
@@ -183,7 +184,8 @@ docker_build() {
 linux_image() { # <docker-platform linux/amd64|linux/arm64>
   local plat="$1" tag="veglia/linux-build:${1#linux/}"
   if docker image inspect "$tag" >/dev/null 2>&1; then echo "$tag"; return 0; fi
-  docker buildx build --platform "$plat" --load -t "$tag" "$ROOT/docker" -f "$ROOT/docker/linux-build.Dockerfile" >/dev/null 2>&1 || return 1
+  echo "[release] building $tag for $plat ..." >&2
+  docker buildx build --platform "$plat" --load -t "$tag" "$ROOT/docker" -f "$ROOT/docker/linux-build.Dockerfile" >&2 || return 1
   echo "$tag"
 }
 
@@ -368,6 +370,7 @@ build_shell_linux() { # <arch x86_64|aarch64> <outfile>
   local a="$1" out="$2"
   local plat="linux/amd64"; [ "$a" = aarch64 ] && plat="linux/arm64"
   local img; img="$(linux_image "$plat")" || return 1
+  echo "[release] building linux shell $a with $img" >&2
   docker_build "$plat" "$img" "
     set -e
     mkdir -p /out
@@ -542,18 +545,23 @@ APPRUN
   rm -f "$DIST/$name"
   local plat="linux/amd64"; [ "$a" = aarch64 ] && plat="linux/arm64"
   if [ "$HOST_OS" = linux ] && [ "$(uname -m)" = "$apparch" ]; then
-    ( cd "$appdir" && ARCH="$apparch" APPIMAGE_EXTRACT_AND_RUN=1 "$tool" --no-appstream "$appdir" "$DIST/$name" >/dev/null 2>&1 ) || return 1
+    ( cd "$appdir" && ARCH="$apparch" APPIMAGE_EXTRACT_AND_RUN=1 "$tool" --no-appstream "$appdir" "$DIST/$name" ) || return 1
   else
     local img; img="$(linux_image "$plat")" || { warn "$e linux ${a}：缺少 docker 镜像，跳过 AppImage"; return 1; }
     local cid
-    cid="$(docker create --platform "$plat" -w /tmp "$img" bash -lc "set -e; mkdir -p /tmp/AppDir /out; ARCH=$apparch APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool --no-appstream /tmp/AppDir /out/app.AppImage >/dev/null" 2>/dev/null)" || return 1
-    docker cp "$tool" "$cid":/tmp/appimagetool >/dev/null 2>&1 || { docker rm -f "$cid" >/dev/null; return 1; }
-    docker cp "$appdir/." "$cid":/tmp/AppDir >/dev/null 2>&1 || { docker rm -f "$cid" >/dev/null; return 1; }
-    if docker start -a "$cid" >/dev/null 2>&1; then
+    cid="$(docker create --platform "$plat" -w /tmp "$img" bash -lc "set -e; command -v file >/dev/null || { apt-get update -qq >/dev/null && apt-get install -y -qq file >/dev/null; }; mkdir -p /tmp/AppDir /out; ARCH=$apparch APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool --no-appstream /tmp/AppDir /out/app.AppImage")" || { echo "[release] appimage docker create failed" >&2; return 1; }
+    docker cp "$tool" "$cid":/tmp/appimagetool >/dev/null 2>&1 || { echo "[release] docker cp appimagetool failed" >&2; docker rm -f "$cid" >/dev/null; return 1; }
+    docker cp "$appdir/." "$cid":/tmp/AppDir >/dev/null 2>&1 || { echo "[release] docker cp AppDir failed" >&2; docker rm -f "$cid" >/dev/null; return 1; }
+    local alog; alog="$(mktemp "${TMPDIR:-/tmp}/veglia-appimage.XXXXXX.log")"
+    if docker start -a "$cid" >"$alog" 2>&1; then
+      rm -f "$alog"
       docker cp "$cid":/out/app.AppImage "$DIST/$name" >/dev/null 2>&1 || { docker rm -f "$cid" >/dev/null; return 1; }
       chmod +x "$DIST/$name"
       docker rm -f "$cid" >/dev/null 2>&1
     else
+      echo "[release] appimagetool failed:" >&2
+      tail -20 "$alog" | sed 's/^/    | appimagetool: /' >&2
+      rm -f "$alog"
       docker rm -f "$cid" >/dev/null 2>&1
       return 1
     fi
