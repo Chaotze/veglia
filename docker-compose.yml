@@ -30,13 +30,13 @@ services:
     ports:
       - "3881:3881"
     environment:
-      MQTT_URL: mqtt://mosquitto:1883
-      HTTP_PORT: "3881"
-      REGION: campus-a
-      DEVICE: pub-01
-      PUB_MODE: generate
-      TICK_MS: "1000"
-      # PUB_METRICS: temperature,humidity,pressure
+      VEGLIA_MQTT_URL: mqtt://mosquitto:1883
+      VEGLIA_HTTP_PORT: "3881"
+      VEGLIA_REGION: campus-a
+      VEGLIA_DEVICE: pub-01
+      VEGLIA_PUB_MODE: generate
+      VEGLIA_TICK_MS: "1000"
+      # VEGLIA_PUB_METRICS: temperature,humidity,pressure
 
   analyzer:
     build:
@@ -50,9 +50,9 @@ services:
     ports:
       - "3882:3882"
     environment:
-      MQTT_URL: mqtt://mosquitto:1883
-      HTTP_PORT: "3882"
-      DATA_DIR: /data
+      VEGLIA_MQTT_URL: mqtt://mosquitto:1883
+      VEGLIA_HTTP_PORT: "3882"
+      VEGLIA_DATA_DIR: /data
       VEGLIA_REFIT_S: "10"
       VEGLIA_HISTORY: "20000"
     volumes:
@@ -70,8 +70,8 @@ services:
     ports:
       - "3883:3883"
     environment:
-      MQTT_URL: mqtt://mosquitto:1883
-      HTTP_PORT: "3883"
+      VEGLIA_MQTT_URL: mqtt://mosquitto:1883
+      VEGLIA_HTTP_PORT: "3883"
 
 volumes:
   mosquitto-data:

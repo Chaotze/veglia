@@ -2,27 +2,27 @@
 # release.sh — Veglia 发布流水线
 #
 #   3 端（publisher / analyzer / subscriber）
-# × 3 平台（macos / windows / linux）
-# × 2 架构（amd64 / aarch64）
-# × 2 形态（gui 桌面套壳 / headless 无头服务）
-# = 36 个产物
+# × macOS  : 2 形态（cli 命令行 .tar.gz + gui 桌面 .dmg）× 2 架构 = 4
+# × Linux  : 2 形态（cli 命令行 .tar.gz + gui AppImage）× 2 架构 = 4
+# × Windows: 1 形态（二合一单文件 exe .zip）× 2 架构 = 2
+# = 30 个产物
 #
 # 用法：
 #   ./release.sh                       # 构建全部可产出项
 #   ./release.sh publisher subscriber  # 仅指定端
-#   ./release.sh --matrix              # 只打印 36 项产出矩阵（不构建）
+#   ./release.sh --matrix              # 只打印 30 项产出矩阵（不构建）
 #   SKIP_LINUX=1 ./release.sh          # 跳过需要 Docker 的 Linux 项
-#   SKIP_CROSS=1 ./release.sh          # 只构建本机可原生产出项（不交叉）
+#   VEGLIA_PLATFORMS="macos" VEGLIA_ARCHS="aarch64" ./release.sh
 #
-# 命名：release/dist/veglia-<end>-<platform>-<arch>-<form>[.zip|.tar.gz|.dmg 占位]
-#   end: publisher|analyzer|subscriber  platform: macos|windows|linux
-#   arch: amd64|aarch64                 form: gui|headless
+# 产物命名（release/dist/）：
+#   veglia-<end>-macos-<arch>-cli.tar.gz      命令行程序（默认 WebUI，--no-webui 关闭）
+#   veglia-<end>-macos-<arch>-gui.dmg         .app + /Applications 快捷方式
+#   veglia-<end>-linux-<arch>-cli.tar.gz      命令行程序
+#   veglia-<end>-linux-<arch>-gui.AppImage    图形化程序
+#   veglia-<end>-windows-<arch>.zip           单 exe 二合一（双击→GUI；终端→命令行）
+#   end: publisher|analyzer|subscriber   arch: amd64|aarch64
 #
-# 形态说明：
-#   gui      = 桌面套壳（macOS 为 .app；Windows/Linux 为带窗口的目录），双击/运行即打开原生窗口
-#   headless = 纯后端服务，默认已启用 Web UI，浏览器访问；--no-gui / VEGLIA_GUI=0 语义一致
-#
-# 跨平台构建依赖（按需）：clang(-arch) / zig(cc) / docker(buildx) / uv(PyInstaller) / go
+# 构建依赖（按需）：clang(-arch) / zig / docker / uv / go / hdiutil(macOS)
 set -uo pipefail
 
 cd "$(dirname "$0")/.."
@@ -34,22 +34,18 @@ SUB="$ROOT/subscriber"
 EX="$ROOT/examples"
 THIRD="$ROOT/third_party"
 DESK="$ROOT/desktop"
-VERSION="$(grep -m1 'define VEGLIA_VERSION' "$PUB/src/common.h" | sed 's/.*"\(.*\)"/\1/')"
-VERSION="${VERSION:-1.0.0}"
+SHARED="$ROOT/shared"
+VERSION="$(cat "$SHARED/VERSION" 2>/dev/null | tr -d '[:space:]')"
+VERSION="${VERSION:-0.0.0-dev}"
 
 ENDPOINTS=(publisher analyzer subscriber)
-PLATFORMS=(macos windows linux)
+PLATFORMS=(macos linux windows)
 ARCHS=(amd64 aarch64)
-FORMS=(gui headless)
 
-# 可选环境变量过滤（供 CI 按平台/架构/形态拆分运行）
-#   VEGLIA_PLATFORMS="macos linux"  VEGLIA_ARCHS="amd64"  VEGLIA_FORMS="gui headless"
 if [ -n "${VEGLIA_PLATFORMS:-}" ]; then read -r -a PLATFORMS <<< "$VEGLIA_PLATFORMS"; fi
 if [ -n "${VEGLIA_ARCHS:-}" ]; then read -r -a ARCHS <<< "$VEGLIA_ARCHS"; fi
-if [ -n "${VEGLIA_FORMS:-}" ]; then read -r -a FORMS <<< "$VEGLIA_FORMS"; fi
 
 SKIP_LINUX="${SKIP_LINUX:-0}"
-SKIP_CROSS="${SKIP_CROSS:-0}"
 ARGS=("$@")
 
 mkdir -p "$DIST"
@@ -58,14 +54,42 @@ warn() { printf '\033[1;33m[warn]\033[0m %s\n' "$*"; }
 ok()   { printf '\033[1;32m  ✓\033[0m %s\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
+host_os() {
+  case "$(uname -s)" in
+    Darwin) echo macos ;;
+    Linux) echo linux ;;
+    MINGW*|MSYS*|CYGWIN*) echo windows ;;
+    *) echo other ;;
+  esac
+}
+HOST_OS="$(host_os)"
+
+# 各端 UI 根目录 / 端口 / 显示名
+webdir() { case "$1" in publisher) echo "$PUB/web";; analyzer) echo "$ANA/web";; subscriber) echo "$SUB/web";; esac; }
+defport() { case "$1" in publisher) echo 3881;; analyzer) echo 3882;; subscriber) echo 3883;; esac; }
+guititle() { case "$1" in publisher) echo "Veglia 发布端";; analyzer) echo "Veglia 分析端";; subscriber) echo "Veglia 订阅端";; esac; }
+enddesc() { case "$1" in publisher) echo "发布端 · MQTT 5 遥测发布";; analyzer) echo "分析端 · 自适应预测";; subscriber) echo "订阅端 · 数据流展示";; esac; }
+
 # ---------------- 产出矩阵 ----------------
+artifact_name() { # <end> <platform> <arch>
+  local e="$1" p="$2" a="$3"
+  case "$p" in
+    macos)   echo "veglia-$e-macos-$a-cli.tar.gz|veglia-$e-macos-$a-gui.dmg" ;;
+    linux)   echo "veglia-$e-linux-$a-cli.tar.gz|veglia-$e-linux-$a-gui.AppImage" ;;
+    windows) echo "veglia-$e-windows-$a.zip" ;;
+  esac
+}
+
 print_matrix() {
-  echo "Veglia v$VERSION — 36 份产出矩阵"
-  printf '  %-11s %-8s %-8s %-9s %s\n' ENDPOINT PLATFORM ARCH FORM
+  echo "Veglia v$VERSION — 30 份产出矩阵"
+  printf '  %-11s %-8s %-8s %s\n' ENDPOINT PLATFORM ARCH ARTIFACT
   local n=0
-  for e in "${ENDPOINTS[@]}"; do for p in "${PLATFORMS[@]}"; do for a in "${ARCHS[@]}"; do for f in "${FORMS[@]}"; do
-    printf '  %-11s %-8s %-8s %-9s\n' "$e" "$p" "$a" "$f"; n=$((n+1))
-  done; done; done; done
+  for e in "${ENDPOINTS[@]}"; do for p in "${PLATFORMS[@]}"; do for a in "${ARCHS[@]}"; do
+    IFS='|' read -r -a names <<< "$(artifact_name "$e" "$p" "$a")"
+    for nm in "${names[@]}"; do
+      printf '  %-11s %-8s %-8s %s\n' "$e" "$p" "$a" "$nm"; n=$((n+1))
+    done
+  done; done; done
   echo "  合计 $n 项"
 }
 
@@ -78,85 +102,59 @@ if [ $# -eq 0 ]; then SELECTED=("${ENDPOINTS[@]}"); else
 fi
 want() { [[ " ${SELECTED[*]} " == *" $1 "* ]]; }
 
+# 公共 Web 资源（scripts/sync-web.sh 幂等）
+bash "$ROOT/scripts/sync-web.sh" >/dev/null || { warn "sync-web 失败"; exit 1; }
+
 # ---------------- 打包工具 ----------------
 STAGE_ROOT="$ROOT/release/.stage"
 fresh() { rm -rf "$1" && mkdir -p "$1"; }
-pkg() { # pkg <end> <plat> <arch> <form> <stagedir>
-  local e="$1" p="$2" a="$3" f="$4" dir="$5"
-  local base="veglia-$e-$p-$a-$f"
-  rm -f "$DIST/$base.zip" "$DIST/$base.tar.gz"   # 先删旧包，避免 zip 追加残留
-  if [ "$p" = windows ]; then
-    (cd "$(dirname "$dir")" && zip -qr "$DIST/$base.zip" "$(basename "$dir")"); ok "$base.zip"
-  else
-    (cd "$(dirname "$dir")" && tar -czf "$DIST/$base.tar.gz" "$(basename "$dir")"); ok "$base.tar.gz"
-  fi
+
+render_readme() { # <end> <out>
+  local e="$1" out="$2" port; port="$(defport "$e")"
+  sed -e "s|__VEGLIA_VERSION__|$VERSION|g" \
+      -e "s|__VEGLIA_END__|$e|g" \
+      -e "s|__VEGLIA_PORT__|$port|g" \
+      -e "s|__VEGLIA_DESC__|$(enddesc "$e")|g" \
+      "$ROOT/release/RUN.md.tmpl" > "$out"
 }
 
-# Windows 桌面壳：zig + WebView2 SDK 交叉编译原生窗口（静态链接 WebView2Loader）
-# SDK 缓存于 $ROOT/.cache/webview2；缺失则尝试下载 NuGet 包。失败退回 .bat 浏览器套壳。
-WV2_VER="1.0.2903.40"
-ensure_webview2_sdk() {
-  local d="$ROOT/.cache/webview2"
-  [ -f "$d/build/native/include/WebView2.h" ] && [ -f "$d/shim/EventToken.h" ] && return 0
-  mkdir -p "$d"
-  if have curl; then
-    ( cd "$d" && curl -sL -o wv2.zip "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/$WV2_VER" --max-time 180 && unzip -oq wv2.zip ) || return 1
-    mkdir -p "$d/shim"
-    printf '%s\n' '#ifndef __eventtoken_h__' '#define __eventtoken_h__' \
-      'typedef struct EventRegistrationToken { __int64 value; } EventRegistrationToken;' '#endif' > "$d/shim/EventToken.h"
-  else return 1; fi
-  [ -f "$d/build/native/include/WebView2.h" ]
-}
-build_shell_windows() { # <arch amd64|aarch64> <outfile>
-  local a="$1" out="$2"
-  have zig || return 1
-  ensure_webview2_sdk || return 1
-  local tgt="x86_64-windows-gnu"; [ "$a" = aarch64 ] && tgt="aarch64-windows-gnu"
-  local libarch="x64"; [ "$a" = aarch64 ] && libarch="arm64"
-  local sdk="$ROOT/.cache/webview2"
-  zig c++ -target "$tgt" -std=c++17 -O2 -DWEBVIEW_STATIC -I"$THIRD/webview/include" \
-    -I"$sdk/build/native/include" -I"$sdk/shim" -c "$THIRD/webview/src/webview.cc" -o "$out.wv.o" 2>/dev/null || return 1
-  zig cc -target "$tgt" -O2 -I"$THIRD/webview/include" -c "$DESK/shell.c" -o "$out.sh.o" 2>/dev/null || return 1
-  zig c++ -target "$tgt" -o "$out" "$out.sh.o" "$out.wv.o" "$sdk/build/native/$libarch/WebView2LoaderStatic.lib" \
-    -lole32 -lshell32 -ladvapi32 -luser32 -lgdi32 -loleaut32 -luuid -lversion -lshlwapi -static 2>/dev/null || return 1
-  rm -f "$out.wv.o" "$out.sh.o"
-  return 0
-}
-build_shell_win_placeholder() { # <batfile> <end> <arch>
-  local bat="$1" e="$2" a="$3"; local port; port=$(defport "$e")
-  cat > "$bat" <<BAT
-@echo off
-cd /d "%~dp0"
-start "" "http://127.0.0.1:$port/"
-veglia-$e.exe %*
-BAT
-}
-
-# 桌面壳二进制（各平台各架构）：编译 desktop/shell.c + webview
-# 结果写入 $1/veglia-<end>-gui[.exe]
-build_shell_macos() { # <arch: x86_64|arm64> <outfile>
-  local arch="$1" out="$2"
-  local cxxflags="-std=c++17 -O2 -DWEBVIEW_STATIC -I$THIRD/webview/include -arch $arch"
-  local cflags="-O2 -I$THIRD/webview/include -arch $arch"
-  c++ $cxxflags -c "$THIRD/webview/src/webview.cc" -o "$out.wv.o" 2>/dev/null || return 1
-  cc $cflags -c "$DESK/shell.c" -o "$out.sh.o" 2>/dev/null || return 1
-  c++ -arch "$arch" -o "$out" "$out.sh.o" "$out.wv.o" -framework WebKit -ldl -lpthread 2>/dev/null || return 1
-  rm -f "$out.wv.o" "$out.sh.o"
-  return 0
-}
-build_shell_linux() { # <docker-platform> <outfile>
-  local plat="$1" out="$2"
+# 在 docker 容器里执行构建：优先绑定挂载仓库；不可用时用 docker cp 拷贝源码
+# 用法：docker_build <plat linux/amd64|linux/arm64> <image> <script> <container-out-path> <host-out-path>
+docker_build() {
+  local plat="$1" img="$2" script="$3" cout="$4" hout="$5"
   have docker || return 1
-  local tag="veglia/linux-build:${plat#linux/}"
-  docker image inspect "$tag" >/dev/null 2>&1 || \
-    docker buildx build --platform "$plat" --load -t "$tag" "$ROOT/docker" -f "$ROOT/docker/linux-build.Dockerfile" >/dev/null 2>&1 || return 1
-  # 在容器内编译，并把产物输出到挂载目录（避免 docker cp 的临时容器问题）
-  docker run --rm --platform "$plat" -v "$ROOT":/src -w /src veglia/linux-build:"${plat#linux/}" bash -ce "
-    c++ -std=c++17 -O2 -DWEBVIEW_STATIC -Ithird_party/webview/include \$(pkg-config --cflags gtk+-3.0 webkit2gtk-4.1) -c third_party/webview/src/webview.cc -o /tmp/wv.o &&
-    cc -O2 -Ithird_party/webview/include \$(pkg-config --cflags gtk+-3.0 webkit2gtk-4.1) -c desktop/shell.c -o /tmp/sh.o &&
-    c++ -o /src/release/.shell-out /tmp/sh.o /tmp/wv.o \$(pkg-config --libs gtk+-3.0 webkit2gtk-4.1) -ldl -lpthread" >/dev/null 2>&1 || return 1
-  mv "$ROOT/release/.shell-out" "$out" 2>/dev/null
-  [ -s "$out" ]
+  local cid mount_ok=0
+  cid="$(docker create --platform "$plat" -w /src "$img" bash -lc "$script" 2>/dev/null)" || return 1
+  if docker run --rm --platform "$plat" -v "$ROOT":/src "$img" test -r /src/shared/VERSION >/dev/null 2>&1; then
+    mount_ok=1
+    docker rm "$cid" >/dev/null 2>&1
+    cid="$(docker create --platform "$plat" -v "$ROOT":/src -w /src "$img" bash -lc "$script" 2>/dev/null)" || return 1
+  else
+    local tarpipe
+    tarpipe="$(mktemp "${TMPDIR:-/tmp}/veglia-src.XXXXXX.tar")"
+    COPYFILE_DISABLE=1 tar -cf "$tarpipe" \
+      --exclude='.git' --exclude='.venv' --exclude='.venv*' --exclude='build*' \
+      --exclude='release/dist' --exclude='release/.stage' --exclude='.cache' \
+      --exclude='__pycache__' --exclude='.DS_Store' --exclude='history' --exclude='docs' \
+      -C "$ROOT" shared publisher analyzer subscriber third_party desktop examples config scripts release 2>/dev/null
+    docker cp "$tarpipe" "$cid":/src >/dev/null 2>&1 || { rm -f "$tarpipe"; docker rm -f "$cid" >/dev/null; return 1; }
+    rm -f "$tarpipe"
+  fi
+  docker start -a "$cid" >/dev/null 2>&1
+  local rc=$?
+  if [ $rc -eq 0 ] && [ -n "$cout" ]; then
+    docker cp "$cid":"$cout" "$hout" >/dev/null 2>&1 || rc=1
+  fi
+  docker rm -f "$cid" >/dev/null 2>&1
+  [ $mount_ok -eq 1 ] && rm -rf "$ROOT/release/.stage-docker" 2>/dev/null
+  return $rc
+}
+
+linux_image() { # <docker-platform linux/amd64|linux/arm64>
+  local plat="$1" tag="veglia/linux-build:${1#linux/}"
+  if docker image inspect "$tag" >/dev/null 2>&1; then echo "$tag"; return 0; fi
+  docker buildx build --platform "$plat" --load -t "$tag" "$ROOT/docker" -f "$ROOT/docker/linux-build.Dockerfile" >/dev/null 2>&1 || return 1
+  echo "$tag"
 }
 
 # ---------------- 发布端后端（C） ----------------
@@ -165,70 +163,98 @@ build_pub_backend() { # <plat> <arch> <outfile>
   case "$p" in
     macos)
       local flag=""; [ "$a" = aarch64 ] && flag="arm64"
-      ( cd "$PUB" && make clean BUILD="build-rel-$a" >/dev/null 2>&1 && \
-        make WEBVIEW=0 BUILD="build-rel-$a" ARCH="$flag" >/dev/null 2>&1 ) || return 1
+      make -C "$PUB" BUILD="build-rel-$a" clean >/dev/null 2>&1
+      make -C "$PUB" BUILD="build-rel-$a" ARCH="$flag" >/dev/null 2>&1 || return 1
       cp "$PUB/build-rel-$a/publisher" "$out" || return 1 ;;
     windows)
       local tgt="x86_64-windows-gnu"; [ "$a" = aarch64 ] && tgt="aarch64-windows-gnu"
       have zig || return 1
-      ( cd "$ROOT" && zig cc -target "$tgt" -O2 -std=gnu11 -D_GNU_SOURCE -Ithird_party/mongoose -Ipublisher/src \
-          publisher/src/*.c third_party/mongoose/mongoose.c -o "$out" -lpthread -lm -lws2_32 -static ) || return 1 ;;
+      ( cd "$ROOT" && zig cc -target "$tgt" -O2 -std=gnu11 -D_GNU_SOURCE -DVEGLIA_VERSION=\"$VERSION\" \
+          -Ithird_party/mongoose -Ipublisher/src publisher/src/*.c third_party/mongoose/mongoose.c \
+          -o "$out" -lpthread -lm -lws2_32 -static ) || return 1 ;;
     linux)
-      have docker || return 1
-      local plat="linux/amd64"; [ "$a" = aarch64 ] && plat="linux/arm64"
-      local tag="veglia/linux-build:${plat#linux/}"
-      docker image inspect "$tag" >/dev/null 2>&1 || \
-        docker buildx build --platform "$plat" --load -t "$tag" "$ROOT/docker" -f "$ROOT/docker/linux-build.Dockerfile" >/dev/null 2>&1 || return 1
-      docker run --rm --platform "$plat" -v "$ROOT":/src -w /src veglia/linux-build:"${plat#linux/}" \
-        bash -ce "cd publisher && make clean BUILD=build-linux WEBVIEW=0 >/dev/null && make BUILD=build-linux WEBVIEW=0 >/dev/null" >/dev/null 2>&1 || return 1
-      cp "$PUB/build-linux/publisher" "$out" || return 1 ;;
+      if have zig; then
+        local tgt="x86_64-linux-musl"; [ "$a" = aarch64 ] && tgt="aarch64-linux-musl"
+        ( cd "$ROOT" && zig cc -target "$tgt" -O2 -std=gnu11 -D_GNU_SOURCE -DVEGLIA_VERSION=\"$VERSION\" \
+            -Ithird_party/mongoose -Ipublisher/src publisher/src/*.c third_party/mongoose/mongoose.c \
+            -o "$out" -lpthread -lm -static ) || return 1
+      else
+        local plat="linux/amd64"; [ "$a" = aarch64 ] && plat="linux/arm64"
+        local img; img="$(linux_image "$plat")" || return 1
+        docker_build "$plat" "$img" \
+          "make -C publisher BUILD=build-linux clean >/dev/null && make -C publisher BUILD=build-linux >/dev/null && cp publisher/build-linux/publisher /out/bin" \
+          /out/bin "$out" || return 1
+      fi ;;
   esac
   return 0
 }
 
 # ---------------- 分析端后端（PyInstaller） ----------------
+pyi_args() { # <sep :|;>
+  local sep="$1"
+  echo "--noconfirm --clean --onefile --name veglia-analyzer --paths $ANA/analyzer --add-data $ANA/web${sep}web --add-data $SHARED/VERSION${sep}. --collect-submodules uvicorn --collect-submodules aiomqtt --collect-submodules paho --hidden-import uvicorn.logging --hidden-import uvicorn.loops.auto --hidden-import uvicorn.loops.uvloop --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.protocols.http.h11_impl --hidden-import uvicorn.protocols.websockets.auto --hidden-import uvicorn.protocols.websockets.websockets_impl --hidden-import uvicorn.lifespan.on $ANA/entry.py"
+}
+
 build_ana_backend() { # <plat> <arch> <outfile>
   local p="$1" a="$2" out="$3"
+  have uv || { warn "analyzer: 未找到 uv"; return 1; }
   case "$p" in
     macos)
-      # PyInstaller 无法交叉冻结 Python：只能在匹配架构的机器上产出。
-      # 用 uv 安装对应架构的解释器来构建（Rosetta/Apple Silicon 均可），失败则跳过。
       local want_arch="x86_64"; [ "$a" = aarch64 ] && want_arch="arm64"
       local hostarch; hostarch="$(uname -m)"
+      local py="$ANA/.venv/bin/python"
       if [ "$hostarch" != "$want_arch" ]; then
-        warn "analyzer macos-$a：需在 $want_arch 主机（或 CI）上构建，本机 $hostarch 跳过"
-        return 1
+        uv python install "cpython-3.12-macos-$want_arch" >/dev/null 2>&1 || return 1
+        local venv="$ANA/.venv-build-$a"
+        rm -rf "$venv"
+        uv venv --python "cpython-3.12-macos-$want_arch" "$venv" >/dev/null 2>&1 || return 1
+        uv pip install --python "$venv/bin/python" -e "$ANA" pyinstaller >/dev/null 2>&1 || return 1
+        py="$venv/bin/python"
+      else
+        ( cd "$ANA" && uv sync --all-groups --quiet >/dev/null 2>&1 ) || return 1
+        [ -x "$py" ] || return 1
+        "$py" -c "import PyInstaller" >/dev/null 2>&1 || uv pip install --python "$py" pyinstaller >/dev/null 2>&1 || return 1
       fi
-      ( cd "$ANA" && uv sync --all-groups --quiet 2>/dev/null; \
-        uv run pyinstaller --noconfirm --clean --onefile --name "veglia-analyzer-$a" --paths analyzer \
-          --add-data "analyzer/web:web" --collect-submodules uvicorn --collect-submodules aiomqtt --collect-submodules paho \
-          --hidden-import uvicorn.logging --hidden-import uvicorn.loops.auto --hidden-import uvicorn.loops.uvloop \
-          --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.protocols.http.h11_impl \
-          --hidden-import uvicorn.protocols.websockets.auto --hidden-import uvicorn.protocols.websockets.websockets_impl \
-          --hidden-import uvicorn.lifespan.on entry.py >/dev/null 2>&1 ) || return 1
-      cp "$ANA/dist/veglia-analyzer-$a" "$out" || return 1 ;;
+      local work="$STAGE_ROOT/.pyi-$p-$a"
+      rm -rf "$work"; mkdir -p "$work"
+      # shellcheck disable=SC2046
+      ( cd "$ANA" && "$py" -m PyInstaller $(pyi_args ':') \
+          --distpath "$work/dist" --workpath "$work/build" --specpath "$work/spec" >/dev/null 2>&1 ) || return 1
+      cp "$work/dist/veglia-analyzer" "$out" || return 1
+      rm -rf "$work" ;;
     windows)
-      warn "analyzer windows 需在 Windows/CI 上冻结 Python，本机跳过"; return 1 ;;
+      if [ "$HOST_OS" != windows ]; then
+        warn "analyzer windows-$a：需在 Windows runner 上冻结 Python，本机跳过"; return 1
+      fi
+      local venv="$ANA/.venv-build-win-$a"
+      rm -rf "$venv"
+      uv venv --python 3.12 "$venv" >/dev/null 2>&1 || return 1
+      uv pip install --python "$venv/Scripts/python.exe" -e "$ANA" pyinstaller >/dev/null 2>&1 || return 1
+      local work="$STAGE_ROOT/.pyi-$p-$a"
+      rm -rf "$work"; mkdir -p "$work"
+      # shellcheck disable=SC2046
+      ( cd "$ANA" && "$venv/Scripts/python.exe" -m PyInstaller $(pyi_args ';') \
+          --distpath "$work/dist" --workpath "$work/build" --specpath "$work/spec" >/dev/null 2>&1 ) || return 1
+      cp "$work/dist/veglia-analyzer.exe" "$out" || return 1
+      rm -rf "$work" ;;
     linux)
-      have docker || return 1
       local plat="linux/amd64"; [ "$a" = aarch64 ] && plat="linux/arm64"
-      local tag="veglia/linux-build:${plat#linux/}"
-      docker image inspect "$tag" >/dev/null 2>&1 || \
-        docker buildx build --platform "$plat" --load -t "$tag" "$ROOT/docker" -f "$ROOT/docker/linux-build.Dockerfile" >/dev/null 2>&1 || return 1
-      docker run --rm --platform "$plat" -v "$ROOT":/src -w /src/analyzer \
-        -e UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple veglia/linux-build:"${plat#linux/}" bash -ce '
-          python3 -m pip install -q --break-system-packages uv 2>/dev/null || true
-          # 用容器内独立 venv，避免复用宿主挂载的 .venv（架构不符导致产出错误二进制）
-          rm -rf .venv-a64 && uv venv --python 3.12 .venv-a64 --quiet
-          . .venv-a64/bin/activate && uv pip install --quiet -e . pyinstaller
-          pyinstaller --noconfirm --clean --onefile --name veglia-analyzer --paths analyzer \
-            --add-data "analyzer/web:web" --collect-submodules uvicorn --collect-submodules aiomqtt --collect-submodules paho \
-            --hidden-import uvicorn.logging --hidden-import uvicorn.loops.auto --hidden-import uvicorn.loops.uvloop \
-            --hidden-import uvicorn.protocols.http.auto --hidden-import uvicorn.protocols.http.h11_impl \
-            --hidden-import uvicorn.protocols.websockets.auto --hidden-import uvicorn.protocols.websockets.websockets_impl \
-            --hidden-import uvicorn.lifespan.on entry.py >/dev/null
-          rm -rf .venv-a64' >/dev/null 2>&1 || return 1
-      cp "$ANA/dist/veglia-analyzer" "$out" || return 1 ;;
+      local img; img="$(linux_image "$plat")" || return 1
+      local work="/out"
+      # shellcheck disable=SC2046
+      docker_build "$plat" "$img" "
+        set -e
+        python3 -m pip install -q --break-system-packages uv 2>/dev/null || true
+        export PATH=\"/root/.local/bin:\$PATH\"
+        rm -rf /src/analyzer/.venv-build-linux
+        uv venv --python 3.12 /src/analyzer/.venv-build-linux --quiet
+        uv pip install --python /src/analyzer/.venv-build-linux/bin/python -e /src/analyzer pyinstaller --quiet
+        mkdir -p $work
+        cd /src/analyzer
+        /src/analyzer/.venv-build-linux/bin/python -m PyInstaller $(pyi_args ':') \
+          --distpath $work/dist --workpath $work/build --specpath $work/spec >/dev/null
+        cp $work/dist/veglia-analyzer $work/veglia-analyzer
+      " "$work/veglia-analyzer" "$out" || return 1 ;;
   esac
   return 0
 }
@@ -240,7 +266,8 @@ build_sub_backend() { # <plat> <arch> <outfile>
   local goarch=amd64; [ "$a" = aarch64 ] && goarch=arm64
   have go || { export PATH="/usr/local/go/bin:$PATH"; }
   have go || return 1
-  ( cd "$SUB" && CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -ldflags="-s -w" -o "$out" . ) || return 1
+  ( cd "$SUB" && CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath \
+      -ldflags="-s -w -X main.Version=$VERSION" -o "$out" . ) || return 1
   return 0
 }
 
@@ -252,52 +279,195 @@ backend_build() { # <end> <plat> <arch> <outfile>
   esac
 }
 
-# 各端 UI 根目录
-webdir() { case "$1" in publisher) echo "$PUB/web";; analyzer) echo "$ANA/analyzer/web";; subscriber) echo "$SUB/web";; esac; }
-# 各端端口（headless 默认）
-defport() { case "$1" in publisher) echo 3881;; analyzer) echo 3882;; subscriber) echo 3883;; esac; }
-# 各端 GUI 窗口标题
-guititle() { case "$1" in publisher) echo "Veglia · 发布端";; analyzer) echo "Veglia · 分析端";; subscriber) echo "Veglia · 订阅端";; esac; }
+# ---------------- 桌面壳（desktop/shell.c + webview） ----------------
+WV2_VER="1.0.2903.40"
+ensure_webview2_sdk() {
+  local d="$ROOT/.cache/webview2"
+  [ -f "$d/build/native/include/WebView2.h" ] && [ -f "$d/shim/EventToken.h" ] && return 0
+  mkdir -p "$d"
+  have curl || return 1
+  ( cd "$d" && curl -sL -o wv2.zip "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/$WV2_VER" --max-time 180 && unzip -oq wv2.zip ) || return 1
+  mkdir -p "$d/shim"
+  printf '%s\n' '#ifndef __eventtoken_h__' '#define __eventtoken_h__' \
+    'typedef struct EventRegistrationToken { __int64 value; } EventRegistrationToken;' '#endif' > "$d/shim/EventToken.h"
+  [ -f "$d/build/native/include/WebView2.h" ]
+}
 
-# ---------------- macOS .app 组装 ----------------
-make_macos_app() { # <end> <arch> <appdir> <backend> <shell>
-  local e="$1" a="$2" app="$3" backend="$4" shell="$5"
-  local port; port=$(defport "$e")
-  rm -rf "$app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+build_shell_macos() { # <arch amd64|aarch64> <outfile>
+  local a="$1" out="$2"
+  local flag="x86_64"; [ "$a" = aarch64 ] && flag="arm64"
+  local cxxflags="-std=c++17 -O2 -DWEBVIEW_STATIC -I$THIRD/webview/include -arch $flag"
+  local cflags="-O2 -I$THIRD/webview/include -arch $flag"
+  c++ $cxxflags -c "$THIRD/webview/src/webview.cc" -o "$out.wv.o" 2>/dev/null || return 1
+  cc $cflags -c "$DESK/shell.c" -o "$out.sh.o" 2>/dev/null || return 1
+  c++ -arch "$flag" -o "$out" "$out.sh.o" "$out.wv.o" -framework WebKit -ldl -lpthread 2>/dev/null || return 1
+  rm -f "$out.wv.o" "$out.sh.o"
+  return 0
+}
+
+build_shell_linux() { # <arch amd64|aarch64> <outfile>
+  local a="$1" out="$2"
+  local plat="linux/amd64"; [ "$a" = aarch64 ] && plat="linux/arm64"
+  local img; img="$(linux_image "$plat")" || return 1
+  docker_build "$plat" "$img" "
+    set -e
+    mkdir -p /out
+    c++ -std=c++17 -O2 -DWEBVIEW_STATIC -Ithird_party/webview/include \$(pkg-config --cflags gtk+-3.0 webkit2gtk-4.1) \
+      -c third_party/webview/src/webview.cc -o /tmp/wv.o
+    cc -O2 -Ithird_party/webview/include \$(pkg-config --cflags gtk+-3.0 webkit2gtk-4.1) \
+      -c desktop/shell.c -o /tmp/sh.o
+    c++ -o /out/shell /tmp/sh.o /tmp/wv.o \$(pkg-config --libs gtk+-3.0 webkit2gtk-4.1) -ldl -lpthread
+  " /out/shell "$out" || return 1
+}
+
+build_shell_windows() { # <arch amd64|aarch64> <outfile>
+  local a="$1" out="$2"
+  have zig || return 1
+  ensure_webview2_sdk || return 1
+  local tgt="x86_64-windows-gnu"; [ "$a" = aarch64 ] && tgt="aarch64-windows-gnu"
+  local libarch="x64"; [ "$a" = aarch64 ] && libarch="arm64"
+  local sdk="$ROOT/.cache/webview2"
+  zig c++ -target "$tgt" -std=c++17 -O2 -DWEBVIEW_STATIC -I"$THIRD/webview/include" \
+    -I"$sdk/build/native/include" -I"$sdk/shim" -c "$THIRD/webview/src/webview.cc" -o "$out.wv.o" 2>/dev/null || return 1
+  zig cc -target "$tgt" -O2 -I"$THIRD/webview/include" -c "$DESK/shell.c" -o "$out.sh.o" 2>/dev/null || return 1
+  zig c++ -target "$tgt" -o "$out" "$out.sh.o" "$out.wv.o" "$sdk/build/native/$libarch/WebView2LoaderStatic.lib" \
+    -lole32 -lshell32 -ladvapi32 -luser32 -lgdi32 -loleaut32 -luuid -lversion -lshlwapi -lws2_32 -static 2>/dev/null || return 1
+  rm -f "$out.wv.o" "$out.sh.o"
+  return 0
+}
+
+# ---------------- 打包：命令行（macOS / Linux） ----------------
+pkg_cli() { # <end> <plat> <arch> <backend>
+  local e="$1" p="$2" a="$3" backend="$4"
+  local stage="$STAGE_ROOT/veglia-$e-$p-$a-cli"
+  fresh "$stage"
+  local dir="$stage/veglia-$e"
+  mkdir -p "$dir"
+  cp "$backend" "$dir/veglia-$e"
+  cp -R "$(webdir "$e")" "$dir/web"
+  [ "$e" = publisher ] && cp -R "$EX" "$dir/examples"
+  render_readme "$e" "$dir/README.txt"
+  chmod +x "$dir/veglia-$e"
+  local name="veglia-$e-$p-$a-cli.tar.gz"
+  rm -f "$DIST/$name"
+  tar -czf "$DIST/$name" -C "$stage" "veglia-$e" || return 1
+  ok "$name"
+}
+
+# ---------------- 打包：macOS .app + .dmg ----------------
+pkg_macos_dmg() { # <end> <arch> <backend> <shell>
+  local e="$1" a="$2" backend="$3" shell="$4"
+  local stage="$STAGE_ROOT/veglia-$e-macos-$a-gui"
+  fresh "$stage"
+  local app="$stage/Veglia $e.app"
+  mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   cp "$backend" "$app/Contents/MacOS/veglia-$e"
   cp "$shell"   "$app/Contents/MacOS/veglia-$e-gui"
-  cp -r "$(webdir "$e")" "$app/Contents/Resources/web"
-  [ "$e" = publisher ] && cp -r "$EX" "$app/Contents/Resources/examples" || true
-  cp "$PUB/assets/Veglia.icns" "$app/Contents/Resources/Veglia.icns" 2>/dev/null || true
-  cat > "$app/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Veglia $e</string>
-  <key>CFBundleDisplayName</key><string>$(guititle "$e")</string>
-  <key>CFBundleIdentifier</key><string>cn.chaotze.veglia.$e</string>
-  <key>CFBundleVersion</key><string>$VERSION</string>
-  <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleExecutable</key><string>veglia-$e-gui</string>
-  <key>CFBundleIconFile</key><string>Veglia</string>
-  <key>LSMinimumSystemVersion</key><string>11.0</string>
-  <key>NSHighResolutionCapable</key><true/>
-</dict></plist>
-PLIST
-  # 启动脚本（CFBundleExecutable）：切换工作目录到 Resources，注入后端路径与 URL
-  rm -f "$app/Contents/MacOS/veglia-$e-gui"
-  cat > "$app/Contents/MacOS/veglia-$e-gui" <<SH
+  cp -R "$(webdir "$e")" "$app/Contents/Resources/web"
+  [ "$e" = publisher ] && cp -R "$EX" "$app/Contents/Resources/examples"
+  cp "$SHARED/assets/icons/Veglia.icns" "$app/Contents/Resources/Veglia.icns"
+  sed -e "s|__VEGLIA_END__|$e|g" \
+      -e "s|__VEGLIA_DISPLAY_NAME__|$(guititle "$e")|g" \
+      -e "s|__VEGLIA_VERSION__|$VERSION|g" \
+      "$SHARED/assets/Info.plist" > "$app/Contents/Info.plist"
+  chmod +x "$app/Contents/MacOS/veglia-$e" "$app/Contents/MacOS/veglia-$e-gui"
+  if have codesign; then
+    codesign --force --deep --sign - "$app" >/dev/null 2>&1 || true
+  fi
+  ln -s /Applications "$stage/Applications"
+  local name="veglia-$e-macos-$a-gui.dmg"
+  rm -f "$DIST/$name"
+  hdiutil create -quiet -volname "Veglia $e" -srcfolder "$stage" -ov -format UDZO "$DIST/$name" || return 1
+  ok "$name"
+}
+
+# ---------------- 打包：Linux AppImage ----------------
+ensure_appimagetool() { # <arch amd64|aarch64>
+  local a="$1" apparch="x86_64"; [ "$a" = aarch64 ] && apparch="aarch64"
+  local f="$ROOT/.cache/appimagetool/appimagetool-$apparch.AppImage"
+  if [ ! -s "$f" ]; then
+    mkdir -p "$(dirname "$f")"
+    have curl || return 1
+    curl -sL --max-time 180 -o "$f" \
+      "https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-$apparch.AppImage" || return 1
+    chmod +x "$f"
+  fi
+  [ -s "$f" ] || return 1
+  echo "$f"
+}
+
+pkg_linux_appimage() { # <end> <arch> <backend> <shell>
+  local e="$1" a="$2" backend="$3" shell="$4"
+  local apparch="x86_64"; [ "$a" = aarch64 ] && apparch="aarch64"
+  local tool; tool="$(ensure_appimagetool "$a")" || { warn "$e linux $a：appimagetool 下载失败，跳过 AppImage"; return 1; }
+  local stage="$STAGE_ROOT/veglia-$e-linux-$a-gui"
+  fresh "$stage"
+  local appdir="$stage/AppDir"
+  mkdir -p "$appdir/usr/bin"
+  cp "$shell"   "$appdir/usr/bin/veglia-$e-gui"
+  cp "$backend" "$appdir/usr/bin/veglia-$e"
+  cp -R "$(webdir "$e")" "$appdir/web"
+  [ "$e" = publisher ] && cp -R "$EX" "$appdir/examples"
+  cp "$SHARED/assets/icons/veglia-icon-256.png" "$appdir/veglia-$e.png"
+  cp "$appdir/veglia-$e.png" "$appdir/.DirIcon"
+  cat > "$appdir/veglia-$e.desktop" <<DESKTOP
+[Desktop Entry]
+Name=$(guititle "$e")
+Exec=veglia-$e-gui
+Icon=veglia-$e
+Type=Application
+Categories=Utility;
+Terminal=false
+DESKTOP
+  cat > "$appdir/AppRun" <<APPRUN
 #!/bin/sh
-DIR="\$(cd "\$(dirname "\$0")" && pwd)"
-RES="\$DIR/../Resources"
-cd "\$RES" || exit 1
-export VEGLIA_BACKEND="\$DIR/veglia-$e"
-export VEGLIA_URL="http://127.0.0.1:$port/"
-exec "\$DIR/veglia-$e-shell" "\$@"
-SH
-  cp "$shell" "$app/Contents/MacOS/veglia-$e-shell"
-  chmod +x "$app/Contents/MacOS/veglia-$e-shell" "$app/Contents/MacOS/veglia-$e-gui" "$app/Contents/MacOS/veglia-$e"
+DIR="\$(dirname "\$(readlink -f "\$0")")"
+cd "\$DIR" || exit 1
+export VEGLIA_BACKEND="\$DIR/usr/bin/veglia-$e"
+exec "\$DIR/usr/bin/veglia-$e-gui" "\$@"
+APPRUN
+  chmod +x "$appdir/AppRun" "$appdir/usr/bin/veglia-$e-gui" "$appdir/usr/bin/veglia-$e"
+  local name="veglia-$e-linux-$a-gui.AppImage"
+  rm -f "$DIST/$name"
+  local plat="linux/amd64"; [ "$a" = aarch64 ] && plat="linux/arm64"
+  if [ "$HOST_OS" = linux ] && [ "$(uname -m)" = "$apparch" ] && have file; then
+    ( cd "$appdir" && ARCH="$apparch" APPIMAGE_EXTRACT_AND_RUN=1 "$tool" --no-appstream "$appdir" "$DIST/$name" >/dev/null 2>&1 ) || return 1
+  else
+    local img; img="$(linux_image "$plat")" || { warn "$e linux $a：缺少 docker 镜像，跳过 AppImage"; return 1; }
+    local cid
+    cid="$(docker create --platform "$plat" -w /tmp "$img" bash -lc "set -e; mkdir -p /tmp/AppDir /out; ARCH=$apparch APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool --no-appstream /tmp/AppDir /out/app.AppImage >/dev/null" 2>/dev/null)" || return 1
+    docker cp "$tool" "$cid":/tmp/appimagetool >/dev/null 2>&1 || { docker rm -f "$cid" >/dev/null; return 1; }
+    docker cp "$appdir/." "$cid":/tmp/AppDir >/dev/null 2>&1 || { docker rm -f "$cid" >/dev/null; return 1; }
+    if docker start -a "$cid" >/dev/null 2>&1; then
+      docker cp "$cid":/out/app.AppImage "$DIST/$name" >/dev/null 2>&1 || { docker rm -f "$cid" >/dev/null; return 1; }
+      chmod +x "$DIST/$name"
+      docker rm -f "$cid" >/dev/null 2>&1
+    else
+      docker rm -f "$cid" >/dev/null 2>&1
+      return 1
+    fi
+  fi
+  [ -s "$DIST/$name" ] || return 1
+  ok "$name"
+}
+
+# ---------------- 打包：Windows 单文件 exe ----------------
+pkg_windows_zip() { # <end> <arch> <launcher> <backend>
+  local e="$1" a="$2" launcher="$3" backend="$4"
+  local stage="$STAGE_ROOT/veglia-$e-windows-$a"
+  fresh "$stage"
+  local res="$stage/.res"
+  mkdir -p "$res"
+  cp -R "$(webdir "$e")" "$res/web"
+  [ "$e" = publisher ] && cp -R "$EX" "$res/examples"
+  find "$res" -name '.DS_Store' -delete 2>/dev/null || true
+  python3 "$ROOT/scripts/pack-windows.py" "$launcher" "$backend" "$res" "$stage/veglia-$e.exe" || return 1
+  rm -rf "$res"
+  render_readme "$e" "$stage/README.txt"
+  local name="veglia-$e-windows-$a.zip"
+  rm -f "$DIST/$name"
+  ( cd "$stage" && zip -qr "$DIST/$name" "veglia-$e.exe" README.txt ) || return 1
+  ok "$name"
 }
 
 # ---------------- 统一构建循环 ----------------
@@ -309,73 +479,40 @@ for e in "${SELECTED[@]}"; do
   for p in "${PLATFORMS[@]}"; do
     [ "$p" = linux ] && [ "$SKIP_LINUX" = "1" ] && continue
     for a in "${ARCHS[@]}"; do
-      # 先构建后端（两种形态共用）
+      ext=""; [ "$p" = windows ] && ext=".exe"
       bstage="$STAGE_ROOT/.backend-$e-$p-$a"
       mkdir -p "$bstage"
-      ext=""; [ "$p" = windows ] && ext=".exe"
       backend="$bstage/veglia-$e$ext"
       if ! backend_build "$e" "$p" "$a" "$backend" 2>/dev/null || [ ! -s "$backend" ]; then
-        warn "$e $p $a 后端构建失败，跳过该端该平台该架构的两种形态"
-        SKIPLIST+=("$e-$p-$a(gui+headless)"); SKIPPED=$((SKIPPED+2)); continue
+        warn "$e $p $a 后端构建失败，跳过该端该平台该架构"
+        SKIPLIST+=("$e-$p-$a"); SKIPPED=$((SKIPPED+2))
+        rm -rf "$bstage"; continue
       fi
-      for f in "${FORMS[@]}"; do
-        stage="$STAGE_ROOT/veglia-$e-$p-$a-$f"
-        fresh "$stage"
-        cp "$backend" "$stage/veglia-$e$ext"
-        # Windows GUI 二合一：启动器 exe + server 后端 exe（双击→窗口；终端→无头；--gui→强开窗口）
-        if [ "$p" = windows ] && [ "$f" = gui ]; then
-          shellbin="$bstage/veglia-$e-launcher.exe"
-          if build_shell_windows "$a" "$shellbin"; then
-            mv "$stage/veglia-$e$ext" "$stage/veglia-$e-server.exe"
-            cp "$shellbin" "$stage/veglia-$e$ext"
-            cp -r "$(webdir "$e")" "$stage/web"
-            [ "$e" = publisher ] && cp -r "$EX" "$stage/examples" || true
-            sed "s|PLACEHOLDER|windows $a · 二合一：双击→桌面窗口；终端运行→无头服务（--gui 强开窗口）|" "$ROOT/release/RUN.md.tmpl" > "$stage/README.txt"
-            pkg "$e" "$p" "$a" "$f" "$stage"
-            BUILT=$((BUILT+1)); rm -rf "$stage"; continue
+      case "$p" in
+        macos)
+          pkg_cli "$e" "$p" "$a" "$backend" && BUILT=$((BUILT+1))
+          shell="$bstage/veglia-$e-gui"
+          if build_shell_macos "$a" "$shell" && pkg_macos_dmg "$e" "$a" "$backend" "$shell"; then
+            BUILT=$((BUILT+1))
           else
-            warn "$e windows $a：WebView2 SDK 不可用，GUI 退化为无头包"
-            # 退化：把无头包内容也产出为 gui 名，保证 36 项齐全
-          fi
-        fi
-        cp -r "$(webdir "$e")" "$stage/web"
-        [ "$e" = publisher ] && cp -r "$EX" "$stage/examples" || true
-        if [ "$f" = gui ]; then
-          # 桌面套壳
-          shellbin="$bstage/veglia-$e-gui$ext"
-          case "$p" in
-            macos) flag="x86_64"; [ "$a" = aarch64 ] && flag="arm64"; build_shell_macos "$flag" "$shellbin" || { warn "$e $p $a gui 壳编译失败，跳过"; SKIPPED=$((SKIPPED+1)); rm -rf "$stage"; continue; } ;;
-            linux) build_shell_linux "linux/$( [ "$a" = aarch64 ] && echo arm64 || echo amd64)" "$shellbin" || { warn "$e linux $a gui 壳需要 docker，跳过"; SKIPPED=$((SKIPPED+1)); rm -rf "$stage"; continue; } ;;
-            windows) shellbin="" ;;  # Windows 二合已在循环头单独处理
-          esac
-          if [ "$p" = macos ]; then
-            app="$stage/Veglia $e.app"
-            make_macos_app "$e" "$a" "$app" "$stage/veglia-$e" "$shellbin"
-            # .app 内已含后端，移除外层重复文件
-            rm -f "$stage/veglia-$e"; rm -rf "$stage/web" "$stage/examples"
-          elif [ -f "$shellbin" ]; then
-            cp "$shellbin" "$stage/veglia-$e-gui$ext"
-            if [ "$p" = windows ]; then
-              cat > "$stage/run-gui.bat" <<BAT
-@echo off
-cd /d "%~dp0"
-start "" veglia-$e-gui.exe --backend veglia-$e.exe --url http://127.0.0.1:$(defport "$e")/ --title "$(guititle "$e")" %*
-BAT
-            fi
-            # 默认 URL/端口写入启动脚本
-            port=$(defport "$e")
-            cat > "$stage/run-gui.sh" <<SH
-#!/bin/sh
-cd "\$(dirname "\$0")" || exit 1
-exec ./veglia-$e-gui --backend ./veglia-$e$ext --url http://127.0.0.1:$port/ --title "$(guititle "$e")" "\$@"
-SH
-            chmod +x "$stage/run-gui.sh"
-          fi
-        fi
-        sed "s|PLACEHOLDER|$p $a · $([ "$f" = gui ] && echo '桌面套壳（GUI）' || echo '无头服务（默认启用 Web UI）')|" "$ROOT/release/RUN.md.tmpl" > "$stage/README.txt"
-        pkg "$e" "$p" "$a" "$f" "$stage"
-        BUILT=$((BUILT+1)); rm -rf "$stage"
-      done
+            warn "$e macos $a：GUI 壳或 DMG 构建失败，跳过"; SKIPLIST+=("$e-macos-$a-gui"); SKIPPED=$((SKIPPED+1))
+          fi ;;
+        linux)
+          pkg_cli "$e" "$p" "$a" "$backend" && BUILT=$((BUILT+1))
+          shell="$bstage/veglia-$e-gui"
+          if build_shell_linux "$a" "$shell" && pkg_linux_appimage "$e" "$a" "$backend" "$shell"; then
+            BUILT=$((BUILT+1))
+          else
+            warn "$e linux $a：GUI 壳或 AppImage 构建失败，跳过"; SKIPLIST+=("$e-linux-$a-gui"); SKIPPED=$((SKIPPED+1))
+          fi ;;
+        windows)
+          launcher="$bstage/veglia-$e-launcher.exe"
+          if build_shell_windows "$a" "$launcher" && pkg_windows_zip "$e" "$a" "$launcher" "$backend"; then
+            BUILT=$((BUILT+1))
+          else
+            warn "$e windows $a：单文件启动器构建失败，跳过"; SKIPLIST+=("$e-windows-$a"); SKIPPED=$((SKIPPED+1))
+          fi ;;
+      esac
       rm -rf "$bstage"
     done
   done

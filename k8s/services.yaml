@@ -18,12 +18,12 @@ spec:
           imagePullPolicy: IfNotPresent
           ports: [{ containerPort: 3881, name: http }]
           env:
-            - { name: MQTT_URL, value: mqtt://mosquitto:1883 }
-            - { name: HTTP_PORT, value: "3881" }
-            - { name: REGION, value: campus-a }
-            - { name: DEVICE, value: pub-01 }
-            - { name: PUB_MODE, value: generate }
-            - { name: TICK_MS, value: "1000" }
+            - { name: VEGLIA_MQTT_URL, value: mqtt://mosquitto:1883 }
+            - { name: VEGLIA_HTTP_PORT, value: "3881" }
+            - { name: VEGLIA_REGION, value: campus-a }
+            - { name: VEGLIA_DEVICE, value: pub-01 }
+            - { name: VEGLIA_PUB_MODE, value: generate }
+            - { name: VEGLIA_TICK_MS, value: "1000" }
           resources:
             requests: { cpu: 20m, memory: 32Mi }
             limits: { cpu: 500m, memory: 128Mi }
@@ -60,10 +60,10 @@ spec:
           imagePullPolicy: IfNotPresent
           ports: [{ containerPort: 3882, name: http }]
           env:
-            - { name: MQTT_HOST, value: mosquitto }
-            - { name: MQTT_PORT, value: "1883" }
-            - { name: HTTP_PORT, value: "3882" }
-            - { name: DATA_DIR, value: /data }
+            - { name: VEGLIA_MQTT_HOST, value: mosquitto }
+            - { name: VEGLIA_MQTT_PORT, value: "1883" }
+            - { name: VEGLIA_HTTP_PORT, value: "3882" }
+            - { name: VEGLIA_DATA_DIR, value: /data }
           volumeMounts:
             - { name: data, mountPath: /data }
           resources:
@@ -115,8 +115,8 @@ spec:
           imagePullPolicy: IfNotPresent
           ports: [{ containerPort: 3883, name: http }]
           env:
-            - { name: MQTT_URL, value: mqtt://mosquitto:1883 }
-            - { name: HTTP_PORT, value: "3883" }
+            - { name: VEGLIA_MQTT_URL, value: mqtt://mosquitto:1883 }
+            - { name: VEGLIA_HTTP_PORT, value: "3883" }
           resources:
             requests: { cpu: 20m, memory: 48Mi }
             limits: { cpu: 500m, memory: 192Mi }

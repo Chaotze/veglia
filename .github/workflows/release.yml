@@ -1,7 +1,7 @@
-# Veglia 发布流水线 —— 3 端 × 3 平台 × 2 架构 × 2 形态 = 36 个产物
+# Veglia 发布流水线 —— 3 端 ×（macOS 2 形态 + Linux 2 形态 + Windows 1 形态）× 2 架构 = 30 个产物
 # 触发：push tag v*（手动 workflow_dispatch 亦可）
 # 说明：每个平台一个 job，内部调用 release/release.sh 并设置 VEGLIA_PLATFORMS/VEGLIA_ARCHS，
-#       脚本统一负责 GUI/headless 两种形态、命名与打包，避免 CI 与本地逻辑分叉。
+#       脚本统一负责 CLI / GUI 形态、命名与打包，避免 CI 与本地逻辑分叉。
 name: release
 
 on:
@@ -13,26 +13,33 @@ permissions:
   contents: write
 
 jobs:
-  # ─────────────────────────── macOS（原生 .app + headless，amd64 + aarch64）
+  # ─────────────────────────── macOS（CLI tar.gz + .app/.dmg，amd64 + aarch64）
   macos:
-    runs-on: macos-15
+    strategy:
+      matrix:
+        include:
+          - runner: macos-15
+            arch: aarch64
+          - runner: macos-15-intel
+            arch: amd64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - uses: actions/setup-go@v5
         with: { go-version: "1.27" }
-      - name: 构建 macOS 全部项
+      - name: Build macOS ${{ matrix.arch }}
         env:
           VEGLIA_PLATFORMS: macos
-          SKIP_CROSS: "0"
+          VEGLIA_ARCHS: ${{ matrix.arch }}
         run: ./release/release.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: veglia-macos
+          name: veglia-macos-${{ matrix.arch }}
           path: release/dist/*
           if-no-files-found: warn
 
-  # ─────────────────────────── Windows（WebView2 原生壳 + headless）
+  # ─────────────────────────── Windows（单 exe 二合一，x64 原生 + arm64 交叉）
   windows:
     runs-on: windows-latest
     steps:
@@ -41,21 +48,26 @@ jobs:
         with: { go-version: "1.27" }
       - uses: astral-sh/setup-uv@v5
       - uses: mlugg/setup-zig@v2
-        with: { version: "0.13.0" }
-      - name: 构建 Windows 全部项
+        with: { version: "0.17.1" }
+      - name: Build Windows amd64
         shell: bash
         env:
           VEGLIA_PLATFORMS: windows
-        run: |
-          # Git Bash 下 release.sh 可直接运行；zip 由脚本调用 zip（Windows runner 自带）
-          ./release/release.sh
+          VEGLIA_ARCHS: amd64
+        run: ./release/release.sh
+      - name: Build Windows aarch64 (cross)
+        shell: bash
+        env:
+          VEGLIA_PLATFORMS: windows
+          VEGLIA_ARCHS: aarch64
+        run: ./release/release.sh
       - uses: actions/upload-artifact@v4
         with:
           name: veglia-windows
           path: release/dist/*
           if-no-files-found: warn
 
-  # ─────────────────────────── Linux（GTK/WebKit 桌面壳 + headless，docker 交叉）
+  # ─────────────────────────── Linux（CLI tar.gz + AppImage，docker 多架构）
   linux:
     strategy:
       matrix:
@@ -67,7 +79,7 @@ jobs:
         with: { go-version: "1.27" }
       - uses: docker/setup-qemu-action@v3
         if: matrix.arch == 'arm64'
-      - name: 构建 Linux ${{ matrix.arch }} 全部项
+      - name: Build Linux ${{ matrix.arch }}
         env:
           VEGLIA_PLATFORMS: linux
           VEGLIA_ARCHS: ${{ matrix.arch == 'arm64' && 'aarch64' || 'amd64' }}
@@ -92,7 +104,7 @@ jobs:
       - name: 展平
         run: |
           mkdir -p release/dist
-          find artifacts -type f \( -name "*.zip" -o -name "*.tar.gz" \) -exec mv {} release/dist/ \;
+          find artifacts -type f \( -name "*.zip" -o -name "*.tar.gz" -o -name "*.dmg" -o -name "*.AppImage" \) -exec mv {} release/dist/ \;
           ls -lh release/dist
       - uses: softprops/action-gh-release@v2
         with:

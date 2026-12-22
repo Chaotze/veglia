@@ -108,7 +108,7 @@ veglia/analyzer/health                                 分析端 → 心跳（re
 {"schema":1,"online":true,"ts":...,"series":6,"devices":1,"ingest_per_min":360,"version":"1.0.0"}
 ```
 
-## 2. 发布端 HTTP / WebSocket（默认端口 8080）
+## 2. 发布端 HTTP / WebSocket（默认端口 3881）
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -130,7 +130,7 @@ WS 消息：
 {"type":"config","config":{...}}
 ```
 
-## 3. 分析端 HTTP / WebSocket（默认端口 8081）
+## 3. 分析端 HTTP / WebSocket（默认端口 3882）
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -145,7 +145,7 @@ WS 消息：
 
 `series` 含 `/`，请求时 URL 编码为 `%2F`；FastAPI 以 `{series:path}` 接收。
 
-## 4. 订阅端 HTTP / WebSocket（默认端口 8082）
+## 4. 订阅端 HTTP / WebSocket（默认端口 3883）
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -158,12 +158,14 @@ WS 消息：
 
 ## 5. 端口与默认值
 
-| 组件 | 容器端口 | 宿主机端口（compose） | 环境变量 |
+| 组件 | 容器端口 | 宿主机端口（compose） | 环境变量（`VEGLIA_` 前缀） |
 |---|---|---|---|
 | mosquitto | 1883 | 1883 | — |
-| publisher | 8080 | 8080 | `MQTT_URL=mqtt://mosquitto:1883` `HTTP_PORT=8080` `REGION=campus-a` `DEVICE=pub-01` `PUB_MODE=generate` `TICK_MS=1000` `PUB_METRICS` |
-| analyzer | 8081 | 8081 | `MQTT_HOST=mosquitto` `MQTT_PORT=1883`（或 `MQTT_URL`）`HTTP_PORT=8081` `DATA_DIR=/data` `VEGLIA_REFIT_S` `VEGLIA_HISTORY` |
-| subscriber | 8082 | 8082 | `MQTT_URL=mqtt://mosquitto:1883` `HTTP_PORT=8082` |
+| publisher | 3881 | 3881 | `VEGLIA_MQTT_URL=mqtt://mosquitto:1883` `VEGLIA_HTTP_PORT=3881` `VEGLIA_REGION=campus-a` `VEGLIA_DEVICE=pub-01` `VEGLIA_PUB_MODE=generate` `VEGLIA_TICK_MS=1000` `VEGLIA_PUB_METRICS` |
+| analyzer | 3882 | 3882 | `VEGLIA_MQTT_HOST=mosquitto` `VEGLIA_MQTT_PORT=1883`（或 `VEGLIA_MQTT_URL`）`VEGLIA_HTTP_PORT=3882` `VEGLIA_DATA_DIR=/data` `VEGLIA_REFIT_S` `VEGLIA_HISTORY` |
+| subscriber | 3883 | 3883 | `VEGLIA_MQTT_URL=mqtt://mosquitto:1883` `VEGLIA_HTTP_PORT=3883` |
+
+旧的无前缀变量名（`MQTT_URL`、`HTTP_PORT` 等）仍兼容读取，`VEGLIA_` 前缀优先。
 
 ### 5.1 分层配置
 
@@ -174,5 +176,5 @@ WS 消息：
 ```
 
 - 共享文件查找：`$VEGLIA_CONFIG` → `./veglia.ini` → `./config/veglia.ini` → `../config/veglia.ini` → `/etc/veglia/veglia.ini`
-- 各端自有文件：`$PUBLISHER_CONFIG` / `$ANALYZER_CONFIG` / `$SUBSCRIBER_CONFIG` → 本地 → `config/`
+- 各端自有文件：`$VEGLIA_PUBLISHER_CONFIG` / `$VEGLIA_ANALYZER_CONFIG` / `$VEGLIA_SUBSCRIBER_CONFIG`（兼容旧的无前缀名）→ 本地 → `config/`
 - 各层可同时出现，逐键覆盖。INI 段：`[broker]`（host/port/url/keepalive/qos）、`[publisher]`、`[analyzer]`、`[subscriber]`。模板见 `config/`。

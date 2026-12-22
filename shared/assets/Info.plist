@@ -2,13 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Veglia</string>
-  <key>CFBundleDisplayName</key><string>Veglia 发布端</string>
-  <key>CFBundleIdentifier</key><string>cn.chaotze.veglia.publisher</string>
+  <key>CFBundleName</key><string>Veglia __VEGLIA_END__</string>
+  <key>CFBundleDisplayName</key><string>__VEGLIA_DISPLAY_NAME__</string>
+  <key>CFBundleIdentifier</key><string>cn.chaotze.veglia.__VEGLIA_END__</string>
   <key>CFBundleVersion</key><string>__VEGLIA_VERSION__</string>
   <key>CFBundleShortVersionString</key><string>__VEGLIA_VERSION__</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleExecutable</key><string>veglia-publisher</string>
+  <key>CFBundleExecutable</key><string>veglia-__VEGLIA_END__-gui</string>
   <key>CFBundleIconFile</key><string>Veglia</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>

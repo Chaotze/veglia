@@ -52,8 +52,8 @@ static long resolve_int(const char *cli, const char *env_name, const char *secti
   return s && *s ? atol(s) : def;
 }
 
-// 发布包中可执行文件旁边的 web/（源码/容器内仍以 cwd 的 web/ 为准）
-static int exe_relative_web(char *out, size_t n) {
+// 可执行文件所在目录（末尾不含分隔符）
+static int exe_dir(char *out, size_t n) {
   char self[1024];
   self[0] = 0;
 #ifdef _WIN32
@@ -76,15 +76,21 @@ static int exe_relative_web(char *out, size_t n) {
   if (!slash || (bslash && bslash > slash)) slash = bslash;
   if (!slash) return -1;
   *slash = 0;
-  char cand[1200];
-  snprintf(cand, sizeof cand, "%s%cweb", self,
+  snprintf(out, n, "%s", self);
+  return 0;
+}
+
+// 发布包中可执行文件旁边的 web/（源码/容器内仍以 cwd 的 web/ 为准）
+static int exe_relative_web(char *out, size_t n) {
+  char dir[1024], cand[1200], idx[1300];
+  if (exe_dir(dir, sizeof dir) != 0) return -1;
+  snprintf(cand, sizeof cand, "%s%cweb", dir,
 #ifdef _WIN32
            '\\'
 #else
            '/'
 #endif
   );
-  char idx[1300];
   snprintf(idx, sizeof idx, "%s%cindex.html", cand,
 #ifdef _WIN32
            '\\'
@@ -109,6 +115,18 @@ static int find_sample_dir(const char *explicit_dir, char *out, size_t n) {
     cands[nc++] = "../examples";
     cands[nc++] = "../../examples";
     cands[nc++] = "/app/examples";
+    static char exdir[1200];
+    char dir[1024];
+    if (exe_dir(dir, sizeof dir) == 0) {
+      snprintf(exdir, sizeof exdir, "%s%cexamples", dir,
+#ifdef _WIN32
+               '\\'
+#else
+               '/'
+#endif
+      );
+      cands[nc++] = exdir;
+    }
   }
   for (int i = 0; i < nc; i++) {
     char p[1024];

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/logo-1024.png" alt="Veglia" width="120" height="120">
+  <img src="shared/assets/icons/veglia-icon-1024.png" alt="Veglia" width="120" height="120">
 </p>
 
 <h1 align="center">Veglia</h1>
@@ -17,7 +17,7 @@
   <a href="docs/PROTOCOL.md"><img alt="protocol" src="https://img.shields.io/badge/protocol-MQTT%205-0f62fe"></a>
   <img alt="platforms" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-161616">
   <img alt="arch" src="https://img.shields.io/badge/arch-amd64%20%7C%20aarch64-161616">
-  <img alt="artifacts" src="https://img.shields.io/badge/artifacts-36-24a148">
+  <img alt="artifacts" src="https://img.shields.io/badge/artifacts-30-24a148">
   <img alt="license" src="https://img.shields.io/badge/license-GPLv3-0f62fe">
 </p>
 
@@ -68,10 +68,11 @@ flowchart LR
 - **三端一套设计体系。** 参考 Carbon 的 UI Shell —— 48px 常驻顶栏（毛玻璃背景）、3px 选中下划线、
   零圆角、下划线输入框、自托管 IBM Plex —— 所有界面共享，支持明暗双主题。
 - **自适应预测。** 趋势 + 傅里叶周期 + AR(1) 残差，配合留出自校准与异常检测，无重依赖。
-- **桌面或无头。** 每一端都同时提供：打开原生窗口的 WebView 桌面套壳，以及无头服务
-  （默认启用 Web UI，`--no-gui` 关闭自动打开浏览器）。**Windows 版为二合一启动器**：双击打开原生窗口，
-  终端运行保持无头，`--gui` 强制打开窗口。
-- **36 份发布产物。** 3 端 × 3 平台 × 2 架构 × 2 形态，一个脚本全量构建。
+- **图形化与命令行。** macOS / Linux 每端提供两个程序：命令行程序默认启动 Web UI（自动打开浏览器，
+  `--no-webui` 关闭）与图形化程序（macOS 为 `.app`，Linux 为 AppImage）。**Windows 每端只有一个二合一 exe**：
+  双击进入图形界面，控制台启动则与其他平台对齐（默认 Web UI、`--no-webui`、`--gui`）。
+  图形界面把浏览器数据/配置全部写入临时目录，退出即清理，不在系统里留文件。
+- **30 份发布产物。** 3 端 ×（macOS 2 + Linux 2 + Windows 1）× 2 架构，一个脚本全量构建。
 
 ## 界面
 
@@ -139,10 +140,10 @@ docker compose up --build
 docker run -d -p 1883:1883 \
   -v $PWD/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf eclipse-mosquitto:2
 
-# 发布端 —— 桌面版 / 无头版
-make -C publisher            # macOS 桌面版（WebView 窗口）
-make -C publisher WEBVIEW=0  # 无头版，浏览器访问 :3881
-./publisher/build/publisher
+# 发布端
+make -C publisher            # 后端，默认启动 Web UI（自动打开浏览器）
+./publisher/build/publisher  # --no-webui 关闭自动打开；--gui 强制打开
+bash scripts/sync-web.sh     # 首次从源码构建前同步 shared/ 公共 Web 资源
 
 # 分析端
 cd analyzer && uv sync --all-groups && uv run pytest -q
@@ -161,11 +162,12 @@ cd subscriber && go build -o build/subscriber . && ./build/subscriber   # :3883
 ```
 
 - 共享文件查找：`$VEGLIA_CONFIG` → `./veglia.ini` → `./config/veglia.ini` → `/etc/veglia/veglia.ini`。
-- 各端自有文件：`$PUBLISHER_CONFIG` / `$ANALYZER_CONFIG` / `$SUBSCRIBER_CONFIG` → 本地 → `config/`。
+- 各端自有文件：`$VEGLIA_PUBLISHER_CONFIG` / `$VEGLIA_ANALYZER_CONFIG` / `$VEGLIA_SUBSCRIBER_CONFIG` → 本地 → `config/`。
 - 模板见 [config/](config/)。
 
-常用环境变量：`MQTT_URL`（或 `MQTT_HOST`/`MQTT_PORT`）、`HTTP_PORT`、`REGION`、`DEVICE`、
-`PUB_MODE`（`generate|sample|idle`）、`TICK_MS`、`PUB_METRICS`、`DATA_DIR`、`VEGLIA_GUI`。
+常用环境变量（统一 `VEGLIA_` 前缀，旧的无前缀名仍兼容）：`VEGLIA_MQTT_URL`（或 `VEGLIA_MQTT_HOST`/`VEGLIA_MQTT_PORT`）、
+`VEGLIA_HTTP_PORT`、`VEGLIA_REGION`、`VEGLIA_DEVICE`、`VEGLIA_PUB_MODE`（`generate|sample|idle`）、`VEGLIA_TICK_MS`、
+`VEGLIA_PUB_METRICS`、`VEGLIA_DATA_DIR`、`VEGLIA_WEBUI`（`0` 关闭自动打开）。
 
 ## 发布端两种模式
 
@@ -173,37 +175,36 @@ cd subscriber && go build -o build/subscriber . && ./build/subscriber   # :3883
   恒定 / 脉冲）按指标任意组合，参数可在线编辑；内置环境气象站、电力监测、设备工况、人体健康预设。
 - **样本模式** —— 回放 `examples/` 中真实的温度 / 湿度 / 气压数据，支持倍速与循环。
 
-## 桌面版与无头版
+## 命令行与图形化
 
-每一端都有两种形态，行为完全一致：
+- **命令行程序**（macOS / Linux 独立产物）：默认启动 Web UI 并自动打开浏览器；`--no-webui` 关闭自动打开
+  （Web 服务仍监听）；`--gui` 强制打开。环境变量 `VEGLIA_WEBUI=0` 等效。
+- **图形化程序**：启动后端并打开 WebView 原生窗口。macOS 为 `Veglia <端>.app`（发布为 `.dmg`，
+  内含 `/Applications` 快捷方式）；Linux 为 AppImage（GTK/WebKit）。窗口数据（WebView 缓存、XDG 目录、
+  HOME）全部重定向到临时目录，退出即删除。
+- **Windows** 每端只有一个二合一 exe：双击 → 图形界面（WebView2）；控制台运行 → 命令行语义
+  （默认 WebUI、`--no-webui` 关闭、`--gui` 强制图形界面）；后端与资源内嵌在 exe 中，运行时释放到临时目录，
+  退出即清理。
 
-- **GUI** —— WebView 桌面应用程序，启动后端并打开桌面窗口。macOS 上是
-  `Veglia <端>.app`，可直接拖入「应用程序」。
-- **无头** —— 纯服务，默认提供 Web UI；加 `--no-gui`（或 `VEGLIA_GUI=0`）关闭自动打开浏览器。
+## 发布产物（30 份）
 
-**Windows** 上 GUI 与无头合并为一个启动器 `veglia-<端>.exe`（后端为 `veglia-<端>-server.exe`）：
-双击 → 窗口，终端 → 无头，`--gui` → 强制窗口。
-
-## 发布产物（36 份）
-
-一个脚本构建完整矩阵 —— 3 端 × 3 平台（macOS / Windows / Linux）× 2 架构（amd64 / aarch64）
-× 2 形态（gui / headless）：
+一个脚本构建完整矩阵 —— 3 端 ×（macOS 2 形态 + Linux 2 形态 + Windows 1 形态）× 2 架构（amd64 / aarch64）：
 
 ```bash
-./release/release.sh --matrix        # 打印 36 项矩阵
+./release/release.sh --matrix        # 打印 30 项矩阵
 ./release/release.sh                 # 构建本机可产出的全部项
 ./release/release.sh subscriber      # 仅某一端
 SKIP_LINUX=1 ./release/release.sh    # 跳过依赖 Docker 的 Linux 项
 ```
 
-| 形态 | macOS | Windows | Linux |
-|---|---|---|---|
-| **gui** | `Veglia <端>.app`（WebView） | `veglia-<端>.exe` 二合一启动器 + `-server.exe`（WebView2） | `veglia-<端>-gui`（GTK/WebKit） |
-| **headless** | `veglia-<端>` | `veglia-<端>.exe` | `veglia-<端>` |
+| 平台 | 命令行 | 图形化 |
+|---|---|---|
+| **macOS** | `veglia-<端>-macos-<架构>-cli.tar.gz` | `veglia-<端>-macos-<架构>-gui.dmg`（`Veglia <端>.app` + `/Applications`） |
+| **Linux** | `veglia-<端>-linux-<架构>-cli.tar.gz` | `veglia-<端>-linux-<架构>-gui.AppImage` |
+| **Windows** | `veglia-<端>-windows-<架构>.zip`（单 exe 二合一） | 同左 |
 
-产物输出到 `release/dist/`，命名 `veglia-<端>-<平台>-<架构>-<形态>.{zip,tar.gz}`。
-交叉编译使用 `clang -arch`（macOS）、`zig cc` + WebView2 SDK（Windows）、
-Docker/`buildx`（Linux）。需要匹配架构 Python 的项（Windows 分析端）由
+产物输出到 `release/dist/`。交叉编译使用 `clang -arch`（macOS）、`zig cc` + WebView2 SDK（Windows）、
+Docker/`buildx`（Linux）。需要 Windows 宿主冻结 Python 的分析端 Windows 项由
 [GitHub Actions](.github/workflows/release.yml) 补齐。
 
 ## 数据协议
@@ -214,10 +215,12 @@ Docker/`buildx`（Linux）。需要匹配架构 Python 的项（Windows 分析�
 ## 目录结构
 
 ```
-publisher/    C 发布端（mongoose MQTT5/HTTP/WS + WebView + Web UI）
-analyzer/     Python 分析端（预测引擎 + FastAPI + SQLite + Web UI）
+shared/       跨组件共享资源：VERSION、图标/Info.plist 模板、公共 Web 资源（ui.css / ui.js / fonts）
+publisher/    C 发布端（mongoose MQTT5/HTTP/WS + Web UI）
+analyzer/     Python 分析端（预测引擎 + FastAPI + SQLite + Web UI，web/ 在包根）
 subscriber/   Go 订阅端（paho.golang MQTT5 + Web UI）
 desktop/      跨平台 WebView 桌面壳（GUI 版共用）
+scripts/      sync-web.sh（同步公共 Web 资源）、pack-windows.py（Windows 单 exe 拼接）
 mosquitto/    broker 配置
 config/       INI 配置模板（共享 + 各端）
 examples/     样本数据（真实气象）
@@ -225,6 +228,7 @@ docs/         协议与设计体系
 docker/       各端 Dockerfile
 k8s/          Kubernetes 清单
 release/      发布流水线（交叉编译 + 打包）
+history/      历史 Web UI 版本归档
 third_party/  mongoose / webview 源码（见各自 LICENSE）
 ```
 

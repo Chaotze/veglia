@@ -83,8 +83,8 @@ static int make_temp_dir(void) {
   if (!mkdtemp(g_temp)) return -1;
 #endif
   char sub[1200];
-  const char *names[] = {"webkit", "cache", "data", "config", "home", "run"};
-  for (int i = 0; i < 6; i++) {
+  const char *names[] = {"webkit", "cache", "data", "config", "home", "run", "tmp"};
+  for (int i = 0; i < 7; i++) {
     join_path(sub, sizeof sub, g_temp, names[i]);
     mkdir_p(sub);
   }
@@ -180,6 +180,9 @@ static void redirect_user_dirs(void) {
   SETENV("XDG_RUNTIME_DIR", "run");
   SETENV("VEGLIA_WEBVIEW_DATA_DIR", "webkit");
   SETENV("VEGLIA_GUI_DATA_DIR", "data");
+  SETENV("TMPDIR", "tmp");
+  SETENV("TMP", "tmp");
+  SETENV("TEMP", "tmp");
 #undef SETENV
 }
 #endif
@@ -254,6 +257,7 @@ static int extract_resources(FILE *f, long offset, unsigned long long len, const
     if (read_exact(f, name, name_len) != 0) return -1;
     name[name_len] = 0;
     used += name_len;
+    if (strstr(name, "..") || name[0] == '/' || name[0] == '\\') return -1;
     unsigned char b8[8];
     if (read_exact(f, b8, 8) != 0) return -1;
     unsigned long long dlen = 0;
@@ -385,6 +389,10 @@ static void on_term(int sig) {
   kill_backend();
   cleanup_temp();
   _exit(0);
+}
+static void cleanup_atexit(void) {
+  kill_backend();
+  cleanup_temp();
 }
 #endif
 
@@ -558,6 +566,7 @@ int main(int argc, char **argv) {
   int npass = 0;
   int dashdash = -1;
   for (int i = 1; i < argc; i++) {
+    if (!strncmp(argv[i], "-psn_", 5)) continue; /* Finder 启动参数 */
     if (!strcmp(argv[i], "--")) { dashdash = i + 1; break; }
     if (!strcmp(argv[i], "--backend") && i + 1 < argc) backend = argv[++i];
     else if (!strcmp(argv[i], "--url") && i + 1 < argc) {
@@ -632,9 +641,12 @@ int main(int argc, char **argv) {
   }
 #ifdef _WIN32
   {
-    char wv[1300];
+    char wv[1300], tp[1300];
     join_path(wv, sizeof wv, g_temp, "webkit");
+    join_path(tp, sizeof tp, g_temp, "tmp");
     _putenv_s("VEGLIA_WEBVIEW_DATA_DIR", wv);
+    _putenv_s("TMP", tp);
+    _putenv_s("TEMP", tp);
   }
 #else
   redirect_user_dirs();
@@ -743,12 +755,15 @@ int main(int argc, char **argv) {
   }
 #endif
 
+#ifndef _WIN32
+  atexit(cleanup_atexit);
+#endif
   if (spawn_gui_backend(passthru, npass) != 0) {
     fprintf(stderr, "[shell] 无法启动后端 %s\n", g_backend);
     cleanup_temp();
     return 1;
   }
-  if (wait_ready(g_url, 20000) != 0) {
+  if (wait_ready(g_url, 60000) != 0) {
     fprintf(stderr, "[shell] 后端未就绪，改为用默认浏览器打开\n");
     open_in_browser(g_url);
     kill_backend();

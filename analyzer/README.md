@@ -1,13 +1,13 @@
 # Veglia 数据分析端
 
-MQTT5 订阅遥测 → SQLite 本地存储 → 自适应预测（趋势 + 傅里叶周期 + AR(1) 残差 + 留出自校准）→ 模型卡片 / 滚动统计 / 异常事件回发 MQTT，并提供 Web UI（:8081）。
+MQTT5 订阅遥测 → SQLite 本地存储 → 自适应预测（趋势 + 傅里叶周期 + AR(1) 残差 + 留出自校准）→ 模型卡片 / 滚动统计 / 异常事件回发 MQTT，并提供 Web UI（:3882）。
 
 ## 运行
 
 ```bash
 uv sync --all-groups
 uv run pytest -q        # 预测引擎 15 项测试
-uv run veglia-analyzer  # MQTT_HOST / MQTT_PORT / HTTP_PORT / DATA_DIR
+uv run veglia-analyzer  # VEGLIA_MQTT_HOST / VEGLIA_MQTT_PORT / VEGLIA_HTTP_PORT / VEGLIA_DATA_DIR
 ```
 
 ## 预测引擎（analyzer/model.py）
