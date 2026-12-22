@@ -13,15 +13,15 @@ permissions:
   contents: write
 
 jobs:
-  # ─────────────────────────── macOS（CLI tar.gz + .app/.dmg，amd64 + aarch64）
-  macos:
+  # ─────────────────────────── macOS（darwin：CLI tar.gz + .app/.dmg，x86_64 + aarch64）
+  darwin:
     strategy:
       matrix:
         include:
           - runner: macos-15
             arch: aarch64
           - runner: macos-15-intel
-            arch: amd64
+            arch: x86_64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -30,12 +30,12 @@ jobs:
         with: { go-version: "1.27" }
       - name: Build macOS ${{ matrix.arch }}
         env:
-          VEGLIA_PLATFORMS: macos
+          VEGLIA_PLATFORMS: darwin
           VEGLIA_ARCHS: ${{ matrix.arch }}
         run: ./release/release.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: veglia-macos-${{ matrix.arch }}
+          name: veglia-darwin-${{ matrix.arch }}
           path: release/dist/*
           if-no-files-found: warn
 
@@ -45,7 +45,7 @@ jobs:
       matrix:
         include:
           - runner: windows-latest
-            arch: amd64
+            arch: x86_64
           # Windows arm64 原生 runner（公开仓库可用）；analyzer 的 PyInstaller 冻结需要它
           - runner: windows-11-arm
             arch: aarch64
@@ -73,21 +73,25 @@ jobs:
   linux:
     strategy:
       matrix:
-        arch: [amd64, arm64]
+        include:
+          - dockerarch: amd64
+            arch: x86_64
+          - dockerarch: arm64
+            arch: aarch64
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version: "1.27" }
       - uses: docker/setup-qemu-action@v3
-        if: matrix.arch == 'arm64'
+        if: matrix.dockerarch == 'arm64'
       - name: Build Linux ${{ matrix.arch }}
         env:
           VEGLIA_PLATFORMS: linux
-          VEGLIA_ARCHS: ${{ matrix.arch == 'arm64' && 'aarch64' || 'amd64' }}
+          VEGLIA_ARCHS: ${{ matrix.arch }}
         run: |
-          docker buildx build --platform "linux/${{ matrix.arch }}" --load \
-            -t "veglia/linux-build:${{ matrix.arch }}" docker/ -f docker/linux-build.Dockerfile
+          docker buildx build --platform "linux/${{ matrix.dockerarch }}" --load \
+            -t "veglia/linux-build:${{ matrix.dockerarch }}" docker/ -f docker/linux-build.Dockerfile
           ./release/release.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -98,7 +102,7 @@ jobs:
   # ─────────────────────────── 汇总发布
   github-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [macos, windows, linux]
+    needs: [darwin, windows, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

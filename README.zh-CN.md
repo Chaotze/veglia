@@ -16,7 +16,7 @@
 <p align="center">
   <a href="docs/PROTOCOL.md"><img alt="protocol" src="https://img.shields.io/badge/protocol-MQTT%205-0f62fe"></a>
   <img alt="platforms" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-161616">
-  <img alt="arch" src="https://img.shields.io/badge/arch-amd64%20%7C%20aarch64-161616">
+  <img alt="arch" src="https://img.shields.io/badge/arch-x86__64%20%7C%20aarch64-161616">
   <img alt="artifacts" src="https://img.shields.io/badge/artifacts-30-24a148">
   <img alt="license" src="https://img.shields.io/badge/license-GPLv3-0f62fe">
 </p>
@@ -68,11 +68,12 @@ flowchart LR
 - **三端一套设计体系。** 参考 Carbon 的 UI Shell —— 48px 常驻顶栏（毛玻璃背景）、3px 选中下划线、
   零圆角、下划线输入框、自托管 IBM Plex —— 所有界面共享，支持明暗双主题。
 - **自适应预测。** 趋势 + 傅里叶周期 + AR(1) 残差，配合留出自校准与异常检测，无重依赖。
-- **图形化与命令行。** macOS / Linux 每端提供两个程序：命令行程序默认启动 Web UI（自动打开浏览器，
-  `--no-webui` 关闭）与图形化程序（macOS 为 `.app`，Linux 为 AppImage）。**Windows 每端只有一个二合一 exe**：
-  双击进入图形界面，控制台启动则与其他平台对齐（默认 Web UI、`--no-webui`、`--gui`）。
+- **图形化与命令行。** macOS / Linux 每端提供两个程序：命令行程序启动 HTTP/WS 服务与 Web UI 后仅监听
+  （从不打开浏览器）与图形化程序（macOS 为 `.app`，Linux 为 AppImage）。**Windows 每端只有一个二合一 exe**：
+  双击进入图形界面，控制台启动则与其他平台对齐（仅监听），`--gui` 强制图形界面。
   图形界面把浏览器数据/配置全部写入临时目录，退出即清理，不在系统里留文件。
 - **30 份发布产物。** 3 端 ×（macOS 2 + Linux 2 + Windows 1）× 2 架构，一个脚本全量构建。
+  Web 资源内嵌在各端可执行文件中，发布产物不含 `web/` 目录。
 
 ## 界面
 
@@ -137,19 +138,20 @@ docker compose up --build
 
 ```bash
 # broker
-docker run -d -p 1883:1883 \
-  -v $PWD/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf eclipse-mosquitto:2
+docker compose up -d mosquitto
 
 # 发布端
 bash scripts/sync-web.sh     # 首次从源码构建前同步 shared/ 公共 Web 资源
-make -C publisher            # 后端，默认启动 Web UI（自动打开浏览器）
-./publisher/build/publisher  # --no-webui 关闭自动打开；--gui 强制打开
+make -C publisher            # 后端（内嵌 Web 资源），仅监听
+./publisher/build/publisher  # :3881
 
 # 分析端
+bash scripts/sync-web.sh     # 生成 analyzer/analyzer/_web_bundle.py（内嵌 Web 资源）
 cd analyzer && uv sync --all-groups && uv run pytest -q
 uv run veglia-analyzer       # :3882
 
 # 订阅端
+bash scripts/sync-web.sh     # 首次从源码构建前同步 shared/ 公共 Web 资源
 cd subscriber && go build -o build/subscriber . && ./build/subscriber   # :3883
 ```
 
@@ -167,7 +169,7 @@ cd subscriber && go build -o build/subscriber . && ./build/subscriber   # :3883
 
 常用环境变量（统一 `VEGLIA_` 前缀，旧的无前缀名仍兼容）：`VEGLIA_MQTT_URL`（或 `VEGLIA_MQTT_HOST`/`VEGLIA_MQTT_PORT`）、
 `VEGLIA_HTTP_PORT`、`VEGLIA_REGION`、`VEGLIA_DEVICE`、`VEGLIA_PUB_MODE`（`generate|sample|idle`）、`VEGLIA_TICK_MS`、
-`VEGLIA_PUB_METRICS`、`VEGLIA_DATA_DIR`、`VEGLIA_WEBUI`（`0` 关闭自动打开）。
+`VEGLIA_PUB_METRICS`、`VEGLIA_DATA_DIR`。
 
 ## 发布端两种模式
 
@@ -177,18 +179,19 @@ cd subscriber && go build -o build/subscriber . && ./build/subscriber   # :3883
 
 ## 命令行与图形化
 
-- **命令行程序**（macOS / Linux 独立产物）：默认启动 Web UI 并自动打开浏览器；`--no-webui` 关闭自动打开
-  （Web 服务仍监听）；`--gui` 强制打开。环境变量 `VEGLIA_WEBUI=0` 等效。
-- **图形化程序**：启动后端并打开 WebView 原生窗口。macOS 为 `Veglia <端>.app`（发布为 `.dmg`，
-  内含 `/Applications` 快捷方式）；Linux 为 AppImage（GTK/WebKit）。窗口数据（WebView 缓存、XDG 目录、
-  HOME）全部重定向到临时目录，退出即删除。
+- **命令行程序**（macOS / Linux 独立产物）：启动 HTTP/WS 服务与 Web UI 后仅监听，从不自动打开浏览器。
+  所有后端默认均为仅监听。
+- **图形化程序**：启动后端并打开 WebView 原生窗口。macOS 为 `Veglia Publisher.app` /
+  `Veglia Analyzer.app` / `Veglia Subscriber.app`（发布为 `.dmg`，内含 `/Applications` 快捷方式）；
+  Linux 为 AppImage（GTK/WebKit）。窗口数据（WebView 缓存、XDG 目录、HOME）全部重定向到临时目录，
+  退出即删除。
 - **Windows** 每端只有一个二合一 exe：双击 → 图形界面（WebView2）；控制台运行 → 命令行语义
-  （默认 WebUI、`--no-webui` 关闭、`--gui` 强制图形界面）；后端与资源内嵌在 exe 中，运行时释放到临时目录，
-  退出即清理。
+  （仅监听；`--gui` 强制图形界面）；后端与资源内嵌在 exe 中，运行时释放到临时目录，退出即清理。
+  发布端压缩包同时在 exe 旁提供 `examples/` 样本目录。
 
 ## 发布产物（30 份）
 
-一个脚本构建完整矩阵 —— 3 端 ×（macOS 2 形态 + Linux 2 形态 + Windows 1 形态）× 2 架构（amd64 / aarch64）：
+一个脚本构建完整矩阵 —— 3 端 ×（macOS 2 形态 + Linux 2 形态 + Windows 1 形态）× 2 架构（x86_64 / aarch64）：
 
 ```bash
 ./release/release.sh --matrix        # 打印 30 项矩阵
@@ -199,13 +202,16 @@ VEGLIA_SKIP_LINUX=1 ./release/release.sh  # 跳过依赖 Docker 的 Linux 项
 
 | 平台 | 命令行 | 图形化 |
 |---|---|---|
-| **macOS** | `veglia-<端>-macos-<架构>-cli.tar.gz` | `veglia-<端>-macos-<架构>-gui.dmg`（`Veglia <端>.app` + `/Applications`） |
+| **macOS**（`darwin`） | `veglia-<端>-darwin-<架构>-cli.tar.gz` | `veglia-<端>-darwin-<架构>-gui.dmg`（`Veglia <End>.app` + `/Applications`） |
 | **Linux** | `veglia-<端>-linux-<架构>-cli.tar.gz` | `veglia-<端>-linux-<架构>-gui.AppImage` |
 | **Windows** | `veglia-<端>-windows-<架构>.zip`（单 exe 二合一） | 同左 |
 
 产物输出到 `release/dist/`。交叉编译使用 `clang -arch`（macOS）、`zig cc` + WebView2 SDK（Windows）、
 Docker/`buildx`（Linux）。分析端 Windows 项需要同架构的 Windows 宿主冻结 Python，由
-[GitHub Actions](.github/workflows/release.yml) 补齐（x64 用 `windows-latest`，arm64 用 `windows-11-arm`）。
+[GitHub Actions](.github/workflows/release.yml) 补齐（x86_64 用 `windows-latest`，aarch64 用 `windows-11-arm`）。
+分析端以 PyInstaller 目录形式（onedir）打包，启动时无需解压，基本秒开。
+`VEGLIA_PLATFORMS`/`VEGLIA_ARCHS` 接受 `darwin|linux|windows` 与 `x86_64|aarch64`；旧的 `macos`、`amd64`
+输入会自动归一化。
 
 ## 数据协议
 
@@ -220,7 +226,7 @@ publisher/    C 发布端（mongoose MQTT5/HTTP/WS + Web UI）
 analyzer/     Python 分析端（预测引擎 + FastAPI + SQLite + Web UI，web/ 在包根）
 subscriber/   Go 订阅端（paho.golang MQTT5 + Web UI）
 desktop/      跨平台 WebView 桌面壳（GUI 版共用）
-scripts/      sync-web.sh（同步公共 Web 资源）、pack-windows.py（Windows 单 exe 拼接）
+scripts/      sync-web.sh（同步公共 Web 资源）、embed-web.py（把 Web 资源嵌入 C/Python）、pack-windows.py（Windows 单 exe 拼接）
 mosquitto/    broker 配置
 config/       INI 配置模板（共享 + 各端）
 examples/     样本数据（真实气象）

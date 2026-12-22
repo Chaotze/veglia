@@ -22,11 +22,19 @@ log = logging.getLogger("veglia.analyzer")
 
 
 def default_web_root() -> Path:
-    """源码布局为 analyzer/web/；PyInstaller 冻结后位于 _MEIPASS/web（--add-data 打入）。"""
+    """源码布局为 analyzer/web/（仅在未生成内嵌资源时回退）。"""
     if getattr(sys, "frozen", False):
         base = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
         return base / "web"
     return Path(__file__).resolve().parents[1] / "web"
+
+
+def _embedded_web() -> dict[str, tuple[bytes, str]] | None:
+    try:
+        from . import _web_bundle  # type: ignore[attr-defined]
+        return _web_bundle.WEB_FILES
+    except Exception:
+        return None
 
 
 def create_app(service: Service, web_root: str = "") -> FastAPI:
@@ -100,14 +108,29 @@ def create_app(service: Service, web_root: str = "") -> FastAPI:
         finally:
             service.ws_clients.discard(ws)
 
-    # ---------- 静态 UI（挂根路径；/api 路由优先于挂载）----------
-    index_path = root / "index.html"
-    if not index_path.is_file():
+    # ---------- 静态 UI（优先内嵌资源；显式 --web-root 时读磁盘目录）----------
+    embedded = _embedded_web() if not web_root else None
+    if embedded:
         @app.get("/", response_class=HTMLResponse)
         async def index() -> Response:
-            return HTMLResponse("<h1>Veglia Analyzer</h1><p>web/ 未找到，API 见 /api/health</p>", status_code=200)
-    elif root.is_dir():
-        app.mount("/", StaticFiles(directory=str(root), html=True), name="web")
+            data, ctype = embedded.get("index.html", (b"<h1>Veglia Analyzer</h1>", "text/html; charset=utf-8"))
+            return Response(content=data, media_type=ctype, headers={"Cache-Control": "no-cache"})
+
+        @app.get("/{path:path}")
+        async def static_file(path: str) -> Response:
+            item = embedded.get(path)
+            if item is None:
+                return JSONResponse({"error": "not found"}, status_code=404)
+            data, ctype = item
+            return Response(content=data, media_type=ctype, headers={"Cache-Control": "no-cache"})
+    else:
+        index_path = root / "index.html"
+        if not index_path.is_file():
+            @app.get("/", response_class=HTMLResponse)
+            async def index() -> Response:
+                return HTMLResponse("<h1>Veglia Analyzer</h1><p>web/ 未找到，API 见 /api/health</p>", status_code=200)
+        elif root.is_dir():
+            app.mount("/", StaticFiles(directory=str(root), html=True), name="web")
 
     return app
 

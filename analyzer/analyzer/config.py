@@ -76,7 +76,7 @@ class Config:
     stats_interval_s: float = 5.0
     history_points: int = 20000
     db_retention_points: int = 500000
-    web_root: str = ""  # 空 = 包内 web/
+    web_root: str = ""  # 空 = 内嵌 Web 资源
     # 发布端身份（遥测进来之前的默认展示；实际以载荷为准）
     region: str = ""
     device: str = ""

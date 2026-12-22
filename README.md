@@ -16,7 +16,7 @@
 <p align="center">
   <a href="docs/PROTOCOL.md"><img alt="protocol" src="https://img.shields.io/badge/protocol-MQTT%205-0f62fe"></a>
   <img alt="platforms" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-161616">
-  <img alt="arch" src="https://img.shields.io/badge/arch-amd64%20%7C%20aarch64-161616">
+  <img alt="arch" src="https://img.shields.io/badge/arch-x86__64%20%7C%20aarch64-161616">
   <img alt="artifacts" src="https://img.shields.io/badge/artifacts-30-24a148">
   <img alt="license" src="https://img.shields.io/badge/license-GPLv3-0f62fe">
 </p>
@@ -72,12 +72,13 @@ flowchart LR
   screen, in light & dark.
 - **Adaptive forecasting.** Trend + Fourier seasonality + AR(1) residuals with hold-out
   self-calibration, plus anomaly detection. No heavy ML dependency.
-- **Graphical and CLI.** On macOS and Linux every end ships two programs: a CLI (Web UI on by default,
-  `--no-webui` disables auto-open) and a graphical app (`.app` on macOS, AppImage on Linux). On Windows each
-  end is a **single dual-mode exe**: double-click opens the GUI, running from a console behaves like the CLI
-  (default Web UI, `--no-webui`, `--gui` forces the GUI). The GUI redirects WebView/XDG/HOME into a temporary
+- **Graphical and CLI.** On macOS and Linux every end ships two programs: a CLI (serves the Web UI on a
+  port, listen-only, never opens a browser) and a graphical app (`.app` on macOS, AppImage on Linux). On
+  Windows each end is a **single dual-mode exe**: double-click opens the GUI, running from a console behaves
+  like the CLI (listen-only), `--gui` forces the GUI. The GUI redirects WebView/XDG/HOME into a temporary
   directory and deletes it on exit, leaving no files behind.
 - **30 release artifacts.** 3 ends × (macOS 2 + Linux 2 + Windows 1) × 2 architectures, built by one script.
+  Web assets are embedded inside every executable; artifacts carry no `web/` directory.
 
 ## Screens
 
@@ -142,19 +143,20 @@ Dependencies: a C compiler (macOS: WebKit; Linux: GTK3 + webkit2gtk-4.1), Go ≥
 
 ```bash
 # broker
-docker run -d -p 1883:1883 \
-  -v $PWD/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf eclipse-mosquitto:2
+docker compose up -d mosquitto
 
 # publisher
 bash scripts/sync-web.sh     # sync shared web assets before a source build
-make -C publisher            # backend, Web UI on by default (opens browser)
-./publisher/build/publisher  # --no-webui disables auto-open; --gui forces open
+make -C publisher            # backend with embedded Web UI; listen-only
+./publisher/build/publisher  # :3881
 
 # analyzer
+bash scripts/sync-web.sh     # generates analyzer/analyzer/_web_bundle.py
 cd analyzer && uv sync --all-groups && uv run pytest -q
 uv run veglia-analyzer       # :3882
 
 # subscriber
+bash scripts/sync-web.sh     # sync shared web assets before go build
 cd subscriber && go build -o build/subscriber . && ./build/subscriber   # :3883
 ```
 
@@ -172,8 +174,7 @@ built-in defaults < veglia.ini (shared) < publisher.ini / analyzer.ini / subscri
 
 Common env vars (`VEGLIA_` prefix; legacy unprefixed names still work): `VEGLIA_MQTT_URL`
 (or `VEGLIA_MQTT_HOST`/`VEGLIA_MQTT_PORT`), `VEGLIA_HTTP_PORT`, `VEGLIA_REGION`, `VEGLIA_DEVICE`,
-`VEGLIA_PUB_MODE` (`generate|sample|idle`), `VEGLIA_TICK_MS`, `VEGLIA_PUB_METRICS`, `VEGLIA_DATA_DIR`,
-`VEGLIA_WEBUI` (`0` disables auto-open).
+`VEGLIA_PUB_MODE` (`generate|sample|idle`), `VEGLIA_TICK_MS`, `VEGLIA_PUB_METRICS`, `VEGLIA_DATA_DIR`.
 
 ## Publisher modes
 
@@ -184,18 +185,19 @@ Common env vars (`VEGLIA_` prefix; legacy unprefixed names still work): `VEGLIA_
 
 ## CLI vs. graphical
 
-- **CLI** (separate macOS / Linux artifact): starts the Web UI and opens the browser by default;
-  `--no-webui` disables auto-open (the server keeps listening); `--gui` forces it. `VEGLIA_WEBUI=0` is equivalent.
+- **CLI** (separate macOS / Linux artifact): starts the HTTP/WS server and Web UI on its port and keeps
+  listening; it never opens a browser. All backends are listen-only by default.
 - **Graphical**: launches the backend and opens a native WebView window. On macOS it is
-  `Veglia <end>.app` (shipped as `.dmg` with an `/Applications` shortcut); on Linux an AppImage (GTK/WebKit).
-  WebView caches, XDG dirs and HOME are redirected into a temp directory and removed on exit.
+  `Veglia Publisher.app` / `Veglia Analyzer.app` / `Veglia Subscriber.app` (shipped as `.dmg` with an
+  `/Applications` shortcut); on Linux an AppImage (GTK/WebKit). WebView caches, XDG dirs and HOME are
+  redirected into a temp directory and removed on exit.
 - **Windows** ships one dual-mode exe per end: double-click → GUI (WebView2); console → CLI semantics
-  (default Web UI, `--no-webui`, `--gui` forces the GUI). Backend and resources are embedded and extracted to
-  a temp directory that is deleted on exit.
+  (listen-only; `--gui` forces the GUI). Backend and resources are embedded and extracted to a temp
+  directory that is deleted on exit. The publisher archive also carries `examples/` next to the exe.
 
 ## Release artifacts (30)
 
-One script builds the full matrix — 3 ends × (macOS 2 forms + Linux 2 forms + Windows 1 form) × 2 architectures (amd64 / aarch64):
+One script builds the full matrix — 3 ends × (macOS 2 forms + Linux 2 forms + Windows 1 form) × 2 architectures (x86_64 / aarch64):
 
 ```bash
 ./release/release.sh --matrix        # print the 30-item matrix
@@ -206,14 +208,17 @@ VEGLIA_SKIP_LINUX=1 ./release/release.sh  # skip Docker-backed Linux items
 
 | Platform | CLI | Graphical |
 |---|---|---|
-| **macOS** | `veglia-<end>-macos-<arch>-cli.tar.gz` | `veglia-<end>-macos-<arch>-gui.dmg` (`Veglia <end>.app` + `/Applications`) |
+| **macOS** (`darwin`) | `veglia-<end>-darwin-<arch>-cli.tar.gz` | `veglia-<end>-darwin-<arch>-gui.dmg` (`Veglia <End>.app` + `/Applications`) |
 | **Linux** | `veglia-<end>-linux-<arch>-cli.tar.gz` | `veglia-<end>-linux-<arch>-gui.AppImage` |
 | **Windows** | `veglia-<end>-windows-<arch>.zip` (single dual-mode exe) | same |
 
 Artifacts land in `release/dist/`. Cross-compilation uses `clang -arch` (macOS), `zig cc` + WebView2 SDK
 (Windows) and Docker/`buildx` (Linux). Windows analyzer items need a Windows host of the matching
 architecture to freeze Python and are filled in by [GitHub Actions](.github/workflows/release.yml)
-(x64 on `windows-latest`, arm64 on `windows-11-arm`).
+(x86_64 on `windows-latest`, aarch64 on `windows-11-arm`). The analyzer is packaged as a PyInstaller
+one-dir bundle, so it starts in well under a second instead of unpacking an archive on every launch.
+`VEGLIA_PLATFORMS`/`VEGLIA_ARCHS` accept `darwin|linux|windows` and `x86_64|aarch64`; legacy `macos` and
+`amd64` inputs are normalized automatically.
 
 ## Protocol
 
@@ -224,11 +229,11 @@ All three ends share [docs/PROTOCOL.md](docs/PROTOCOL.md): topic layout, MQTT 5 
 
 ```
 shared/       cross-component assets: VERSION, icons/Info.plist template, shared web assets (ui.css/ui.js/fonts)
+scripts/      sync-web.sh (sync shared web assets), embed-web.py (embed web assets into C/Python), pack-windows.py
 publisher/    C publisher (mongoose MQTT5/HTTP/WS + Web UI)
 analyzer/     Python analyzer (forecast engine + FastAPI + SQLite + Web UI; web/ at package root)
 subscriber/   Go subscriber (paho.golang MQTT5 + Web UI)
 desktop/      Cross-platform WebView shell shared by GUI builds
-scripts/      sync-web.sh (sync shared web assets), pack-windows.py (Windows single-exe packing)
 mosquitto/    broker config
 config/       INI templates (shared + per-end)
 examples/     sample data (real weather)

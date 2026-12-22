@@ -36,3 +36,4 @@ analyzer/data/
 !/analyzer/web/index.html
 /subscriber/web/*
 !/subscriber/web/index.html
+/analyzer/analyzer/_web_bundle.py

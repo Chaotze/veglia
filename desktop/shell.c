@@ -48,6 +48,7 @@ static char g_runtime[1300];
 
 #ifdef _WIN32
 static const char EMBED_MAGIC[16] = "VEGLIAEMBEDDED!";
+static const char BACKEND_DIR_MAGIC[16] = "VEGLIAENTRIES!\0\0";
 #endif
 
 /* ---------- 临时目录与清理 ---------- */
@@ -300,7 +301,8 @@ static int extract_resources(FILE *f, long offset, unsigned long long len, const
   return 0;
 }
 
-static int extract_embedded(const char *self, const char *backend_out, const char *rt_out) {
+static int extract_embedded(const char *self, char *backend_out, size_t backend_n,
+                            const char *rt_out) {
   FILE *f = fopen(self, "rb");
   if (!f) return -1;
   if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return -1; }
@@ -316,7 +318,24 @@ static int extract_embedded(const char *self, const char *backend_out, const cha
   if (blen == 0 || blen + rlen > (unsigned long long) (size - 32)) { fclose(f); return -1; }
   long rstart = (long) (size - 32 - (long) rlen);
   long bstart = rstart - (long) blen;
-  int rc = extract_file_range(f, bstart, blen, backend_out);
+  unsigned char hdr[16];
+  int dir_backend = 0;
+  if (fseek(f, bstart, SEEK_SET) == 0 && read_exact(f, hdr, 16) == 0 &&
+      memcmp(hdr, BACKEND_DIR_MAGIC, 16) == 0) {
+    dir_backend = 1;
+  }
+  int rc;
+  if (dir_backend) {
+    char bdir[1600], bname[64];
+    mkdir_p(rt_out);
+    snprintf(bdir, sizeof bdir, "%s\\backend", rt_out);
+    mkdir_p(bdir);
+    rc = extract_resources(f, bstart + 16, blen - 16, bdir);
+    snprintf(bname, sizeof bname, "veglia-%s.exe", g_end);
+    snprintf(backend_out, backend_n, "%s\\%s", bdir, bname);
+  } else {
+    rc = extract_file_range(f, bstart, blen, backend_out);
+  }
   if (rc == 0 && rlen > 0) {
     mkdir_p(rt_out);
     rc = extract_resources(f, rstart, rlen, rt_out);
@@ -586,6 +605,17 @@ int main(int argc, char **argv) {
   self_path(self, sizeof self);
   path_dirname(self, g_exe_dir, sizeof g_exe_dir);
   detect_end(self);
+#ifdef _WIN32
+  {
+    const char *cur = getenv("VEGLIA_SAMPLE_DIR");
+    char exdir[1300], probe[1400];
+    join_path(exdir, sizeof exdir, g_exe_dir, "examples");
+    join_path(probe, sizeof probe, exdir, "temperature.txt");
+    if ((!cur || !*cur) && GetFileAttributesA(probe) != INVALID_FILE_ATTRIBUTES) {
+      _putenv_s("VEGLIA_SAMPLE_DIR", exdir);
+    }
+  }
+#endif
 
   /* 启动决策 */
   int want_gui;
@@ -636,28 +666,31 @@ int main(int argc, char **argv) {
     snprintf(bname, sizeof bname, "veglia-%s.exe", g_end);
     join_path(ext_path, sizeof ext_path, g_temp, bname);
     join_path(rt_path, sizeof rt_path, g_temp, "rt");
-    if (extract_embedded(self, ext_path, rt_path) == 0) {
+    snprintf(embedded_backend, sizeof embedded_backend, "%s", ext_path);
+    if (extract_embedded(self, embedded_backend, sizeof embedded_backend, rt_path) == 0) {
       backend = embedded_backend;
-      snprintf(embedded_backend, sizeof embedded_backend, "%s", ext_path);
       snprintf(g_runtime, sizeof g_runtime, "%s", rt_path);
     }
 #endif
   }
   if (!backend || !*backend) {
-    /* 自动推断：同目录的 veglia-<end> */
+    /* 自动推断：同目录的 veglia-<end>（目录型后端优先 veglia-<end>/veglia-<end>） */
     static char guessed[1024];
     const char *ends[] = {"publisher", "analyzer", "subscriber"};
     for (int i = 0; i < 3 && (!backend || !*backend); i++) {
-      const char *suffixes[] = {"-server", ""};
-      for (int k = 0; k < 2 && (!backend || !*backend); k++) {
+      for (int k = 0; k < 3 && (!backend || !*backend); k++) {
         char cand[1200];
 #ifdef _WIN32
-        snprintf(cand, sizeof cand, "%s\\veglia-%s%s.exe", g_exe_dir, ends[i], suffixes[k]);
+        if (k == 2) snprintf(cand, sizeof cand, "%s\\veglia-%s-server.exe", g_exe_dir, ends[i]);
+        else if (k == 1) snprintf(cand, sizeof cand, "%s\\veglia-%s.exe", g_exe_dir, ends[i]);
+        else snprintf(cand, sizeof cand, "%s\\veglia-%s\\veglia-%s.exe", g_exe_dir, ends[i], ends[i]);
         if (GetFileAttributesA(cand) == INVALID_FILE_ATTRIBUTES) continue;
 #else
-        snprintf(cand, sizeof cand, "%s/veglia-%s%s", g_exe_dir, ends[i], suffixes[k]);
+        if (k == 2) snprintf(cand, sizeof cand, "%s/veglia-%s-server", g_exe_dir, ends[i]);
+        else if (k == 1) snprintf(cand, sizeof cand, "%s/veglia-%s", g_exe_dir, ends[i]);
+        else snprintf(cand, sizeof cand, "%s/veglia-%s/veglia-%s", g_exe_dir, ends[i], ends[i]);
         struct stat st;
-        if (stat(cand, &st) != 0) continue;
+        if (stat(cand, &st) != 0 || !S_ISREG(st.st_mode)) continue;
 #endif
         if (!strcmp(cand, self)) continue;
         snprintf(guessed, sizeof guessed, "%s", cand);

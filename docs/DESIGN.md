@@ -87,7 +87,7 @@ viewBox 严格贴合字形墨迹（`2 85 580 189`），并对字形**顶部/底�
 
 - macOS 26（Tahoe）风格：1024 画布、824 内容区、圆角 186、浅色渐变底板 + 投影，蓝色 VEG 字标。
   源文件 `shared/assets/icons/veglia-icon.svg` / `veglia-icon-1024.png`；`.icns` 为 `shared/assets/icons/Veglia.icns`。
-- macOS 桌面版以 `shared/assets/Info.plist` 为模板生成 `Veglia <端>.app` 的 `Contents/Info.plist`，图标取自 `shared/assets/icons/Veglia.icns`，Finder 与程序坞直接显示。
+- macOS 桌面版以 `shared/assets/Info.plist` 为模板生成 `Veglia <End>.app` 的 `Contents/Info.plist`，图标取自 `shared/assets/icons/Veglia.icns`，Finder 与程序坞直接显示。
 - Windows 单文件 exe 内嵌 `shared/assets/icons/veglia.ico` 作为程序图标；Linux AppImage 使用 `veglia-icon-256.png`。
 
 ## 连接状态文案（三端统一）

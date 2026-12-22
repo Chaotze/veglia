@@ -1,5 +1,6 @@
 // app.c — 发布端应用层实现
 #include "app.h"
+#include "embedded_web.h"
 #include <ctype.h>
 #include <math.h>
 #include <unistd.h>
@@ -12,7 +13,7 @@ int g_metric_count = 0;
 volatile sig_atomic_t g_stop = 0;
 
 static struct mg_mgr *s_mgr = NULL;
-static char g_root[512] = "web";
+static char g_root[512] = "";
 static uint64_t g_start_ms = 0;
 static uint64_t g_next_tick_ms = 0;
 static uint64_t g_next_status_ms = 0;
@@ -673,6 +674,38 @@ static void send_error(struct mg_connection *c, int code, const char *msg) {
   buf_free(&b);
 }
 
+static const veglia_web_entry_t *find_web_entry(const char *path) {
+  for (size_t i = 0; i < veglia_web_count; i++) {
+    if (strcmp(veglia_web_entries[i].path, path) == 0) return &veglia_web_entries[i];
+  }
+  return NULL;
+}
+
+static void serve_embedded(struct mg_connection *c, const struct mg_http_message *hm) {
+  char path[512];
+  size_t n = 0;
+  size_t i = 0;
+  if (hm->uri.len > 0 && hm->uri.buf[0] == '/') i = 1;
+  if (i >= hm->uri.len) {
+    snprintf(path, sizeof path, "index.html");
+  } else {
+    for (; i < hm->uri.len && hm->uri.buf[i] != '?' && n + 1 < sizeof path; i++) {
+      path[n++] = hm->uri.buf[i];
+    }
+    path[n] = 0;
+  }
+  const veglia_web_entry_t *e = find_web_entry(path);
+  if (!e) {
+    mg_http_reply(c, 404, "Content-Type: text/plain\r\n", "not found");
+    return;
+  }
+  mg_printf(c,
+            "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %zu\r\n"
+            "Cache-Control: no-cache\r\nConnection: close\r\n\r\n",
+            e->type, e->len);
+  mg_send(c, e->data, e->len);
+}
+
 void app_http_event(struct mg_connection *c, int ev, void *ev_data) {
   if (ev == MG_EV_HTTP_MSG) {
     struct mg_http_message *hm = (struct mg_http_message *) ev_data;
@@ -746,11 +779,15 @@ void app_http_event(struct mg_connection *c, int ev, void *ev_data) {
     }
     buf_free(&out);
     if (handled) return;
-    struct mg_http_serve_opts opts;
-    memset(&opts, 0, sizeof opts);
-    opts.root_dir = g_root;
-    opts.extra_headers = "Cache-Control: no-cache\r\n";
-    mg_http_serve_dir(c, hm, &opts);
+    if (g_root[0]) {
+      struct mg_http_serve_opts opts;
+      memset(&opts, 0, sizeof opts);
+      opts.root_dir = g_root;
+      opts.extra_headers = "Cache-Control: no-cache\r\n";
+      mg_http_serve_dir(c, hm, &opts);
+    } else {
+      serve_embedded(c, hm);
+    }
   } else if (ev == MG_EV_WS_OPEN) {
     buf_t cfg, st, msg;
     buf_init(&cfg);
@@ -771,7 +808,8 @@ void app_http_event(struct mg_connection *c, int ev, void *ev_data) {
 }
 
 int app_start_http(const char *root, const char *port) {
-  snprintf(g_root, sizeof g_root, "%s", root);
+  if (root && *root) snprintf(g_root, sizeof g_root, "%s", root);
+  else g_root[0] = 0;
   char url[64];
   snprintf(url, sizeof url, "http://0.0.0.0:%s", port);
   struct mg_connection *c = mg_http_listen(s_mgr, url, app_http_event, NULL);

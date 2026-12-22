@@ -2,18 +2,20 @@
 package main
 
 import (
+	"embed"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
 )
+
+//go:embed all:web
+var embeddedWeb embed.FS
 
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
@@ -117,40 +119,29 @@ func ServeAPI(c *Config, hub *Hub) *http.Server {
 		}
 	})
 
-	// 静态 UI：cwd/web 优先，否则使用可执行文件旁的 web/
-	webRoot := "web"
-	if _, err := os.Stat("web/index.html"); err != nil {
-		if exe, err := os.Executable(); err == nil {
-			cand := filepath.Join(filepath.Dir(exe), "web")
-			if _, err := os.Stat(filepath.Join(cand, "index.html")); err == nil {
-				webRoot = cand
-			}
-		}
+	// 静态 UI：内嵌在可执行文件中
+	webFS, err := fs.Sub(embeddedWeb, "web")
+	if err != nil {
+		panic(err)
 	}
-	fs := http.FileServer(http.Dir(webRoot))
+	indexHTML, err := fs.ReadFile(webFS, "index.html")
+	if err != nil {
+		indexHTML = []byte("<h1>Veglia Subscriber</h1>")
+	}
+	fileServer := http.FileServer(http.FS(webFS))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
-			fs.ServeHTTP(w, r)
+		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Write(indexHTML)
 			return
 		}
-		b, err := readFile(filepath.Join(webRoot, "index.html"))
-		if err != nil {
-			http.Error(w, "web/index.html 缺失", http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(b)
+		fileServer.ServeHTTP(w, r)
 	})
 
 	srv := &http.Server{Addr: fmt.Sprintf("%s:%d", c.HTTPHost, c.HTTPPort), Handler: mux,
 		ReadHeaderTimeout: 10 * time.Second}
 	return srv
-}
-
-var readBufPool = sync.Pool{}
-
-func readFile(path string) ([]byte, error) {
-	return os.ReadFile(path)
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

@@ -1,23 +1,24 @@
 Veglia v__VEGLIA_VERSION__ · __VEGLIA_END__ · __VEGLIA_DESC__
 
-命令行（默认启动 Web UI，自动打开浏览器）
-  macOS / Linux:  ./veglia-__VEGLIA_END__            （加 --no-webui 关闭自动打开）
-  Windows:        控制台运行 veglia-__VEGLIA_END__.exe（默认 Web UI；--no-webui 关闭，--gui 强制图形界面）
+命令行（仅监听 Web 服务，不自动打开浏览器）
+  macOS / Linux:  ./veglia-__VEGLIA_END__            （Web UI: http://127.0.0.1:__VEGLIA_PORT__/）
+  Windows:        控制台运行 veglia-__VEGLIA_END__.exe（仅监听；--gui 启动图形界面）
                   双击该 exe 直接进入图形界面
 
 图形界面
-  macOS:   双击 “Veglia __VEGLIA_END__.app”（拖入“应用程序”即可）
+  macOS:   双击 “__VEGLIA_TITLE__.app”（拖入“应用程序”即可）
   Linux:   ./veglia-__VEGLIA_END__-linux-<arch>-gui.AppImage
   Windows: 同上的单文件 exe
 
 访问地址
-  http://127.0.0.1:__VEGLIA_PORT__
+  http://127.0.0.1:__VEGLIA_PORT__/
 
 前置：MQTT 5 broker（默认 mqtt://127.0.0.1:1883），例如：
-  docker run -d -p 1883:1883 eclipse-mosquitto:2
+  docker compose up -d mosquitto
 
 配置优先级：命令行 > 环境变量（VEGLIA_ 前缀）> 各端 ini > veglia.ini > 内置默认
 常用环境变量：VEGLIA_MQTT_URL、VEGLIA_HTTP_PORT、VEGLIA_REGION、VEGLIA_DEVICE、
-  VEGLIA_PUB_MODE(generate|sample|idle)、VEGLIA_TICK_MS、VEGLIA_DATA_DIR、VEGLIA_WEBUI。
-样本数据在 examples/（发布端内含）。
+  VEGLIA_PUB_MODE(generate|sample|idle)、VEGLIA_TICK_MS、VEGLIA_DATA_DIR。
+样本数据在 examples/（发布端内含；Windows 单文件 exe 内嵌并在 exe 旁提供副本）。
+Web 资源已内嵌在各端可执行文件中，无需单独的 web 目录。
 详见 README 与 docs/PROTOCOL.md。

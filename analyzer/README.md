@@ -5,9 +5,10 @@ MQTT5 订阅遥测 → SQLite 本地存储 → 自适应预测（趋势 + 傅里
 ## 运行
 
 ```bash
+bash ../scripts/sync-web.sh   # 生成 analyzer/analyzer/_web_bundle.py（内嵌 Web 资源）
 uv sync --all-groups
-uv run pytest -q        # 预测引擎 15 项测试
-uv run veglia-analyzer  # VEGLIA_MQTT_HOST / VEGLIA_MQTT_PORT / VEGLIA_HTTP_PORT / VEGLIA_DATA_DIR
+uv run pytest -q              # 预测引擎 15 项测试
+uv run veglia-analyzer        # 仅监听；VEGLIA_MQTT_HOST / VEGLIA_MQTT_PORT / VEGLIA_HTTP_PORT / VEGLIA_DATA_DIR
 ```
 
 ## 预测引擎（analyzer/model.py）
