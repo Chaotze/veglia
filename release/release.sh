@@ -627,10 +627,12 @@ for e in "${SELECTED[@]}"; do
         linux)
           pkg_cli "$e" "$p" "$a" "$backend" && BUILT=$((BUILT+1))
           shell="$bstage/veglia-$e-gui"
-          if build_shell_linux "$a" "$shell" && pkg_linux_appimage "$e" "$a" "$backend" "$shell"; then
+          if build_shell_linux "$a" "$shell" >"$blog" 2>&1 && pkg_linux_appimage "$e" "$a" "$backend" "$shell" >>"$blog" 2>&1; then
             BUILT=$((BUILT+1))
           else
-            warn "$e linux ${a}：GUI 壳或 AppImage 构建失败，跳过"; SKIPLIST+=("$e-linux-$a-gui"); SKIPPED=$((SKIPPED+1))
+            warn "$e linux ${a}：GUI 壳或 AppImage 构建失败，跳过"
+            [ -s "$blog" ] && tail -15 "$blog" | sed 's/^/    | /'
+            SKIPLIST+=("$e-linux-$a-gui"); SKIPPED=$((SKIPPED+1))
           fi ;;
         windows)
           launcher="$bstage/veglia-$e-launcher.exe"
