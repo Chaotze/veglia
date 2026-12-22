@@ -23,8 +23,7 @@ RUN mkdir -p /app/web && \
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev
 RUN useradd -r -u 1000 veglia && mkdir -p /data && chown -R veglia /data
 USER veglia
-ENV VEGLIA_MQTT_HOST=mosquitto VEGLIA_MQTT_PORT=1883 VEGLIA_HTTP_PORT=3882 VEGLIA_DATA_DIR=/data \
-    UV_CACHE_DIR=/tmp/uv-cache UV_NO_SYNC=1
+ENV UV_CACHE_DIR=/tmp/uv-cache UV_NO_SYNC=1
 EXPOSE 3882
 VOLUME /data
 CMD ["/app/.venv/bin/veglia-analyzer", "--data-dir", "/data"]

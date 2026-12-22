@@ -1,0 +1,62 @@
+# Veglia 生产环境编排（从 GHCR 拉取已构建镜像 + 挂载配置文件）
+# 开发环境请使用 docker-compose.dev.yml（本地源码构建）。
+# 镜像由 GitHub Actions release 工作流发布到 ghcr.io/chaotze/veglia-<end>。
+# 配置文件权限：挂载到 /etc/veglia 与 /mosquitto/config 的文件需对容器用户可读（chmod 644）。
+name: veglia
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: veglia-mosquitto
+    restart: unless-stopped
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto-data:/mosquitto/data
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 1883 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  publisher:
+    image: ghcr.io/chaotze/veglia-publisher:${VEGLIA_TAG:-latest}
+    container_name: veglia-publisher
+    restart: unless-stopped
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    ports:
+      - "3881:3881"
+    volumes:
+      - ./config/docker:/etc/veglia:ro
+
+  analyzer:
+    image: ghcr.io/chaotze/veglia-analyzer:${VEGLIA_TAG:-latest}
+    container_name: veglia-analyzer
+    restart: unless-stopped
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    ports:
+      - "3882:3882"
+    volumes:
+      - ./config/docker:/etc/veglia:ro
+      - analyzer-data:/data
+
+  subscriber:
+    image: ghcr.io/chaotze/veglia-subscriber:${VEGLIA_TAG:-latest}
+    container_name: veglia-subscriber
+    restart: unless-stopped
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    ports:
+      - "3883:3883"
+    volumes:
+      - ./config/docker:/etc/veglia:ro
+
+volumes:
+  mosquitto-data:
+  analyzer-data:

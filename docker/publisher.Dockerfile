@@ -23,6 +23,5 @@ COPY --from=build /publisher-bin ./publisher
 COPY examples/ examples/
 RUN chmod -R a+rX /app
 USER veglia
-ENV VEGLIA_HTTP_PORT=3881 VEGLIA_MQTT_URL=mqtt://mosquitto:1883 VEGLIA_REGION=campus-a VEGLIA_DEVICE=pub-01 VEGLIA_PUB_MODE=generate VEGLIA_TICK_MS=1000
 EXPOSE 3881
 CMD ["./publisher"]

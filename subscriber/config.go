@@ -157,7 +157,7 @@ func LoadConfig(cli map[string]string) *Config {
 		files = append(files, p)
 	}
 	if p := findConfig("SUBSCRIBER_CONFIG", "subscriber.ini", filepath.Join("config", "subscriber.ini"),
-		filepath.Join("..", "config", "subscriber.ini")); p != "" {
+		filepath.Join("..", "config", "subscriber.ini"), "/etc/veglia/subscriber.ini"); p != "" {
 		files = append(files, p)
 	}
 	ini := loadIni(files)

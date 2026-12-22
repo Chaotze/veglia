@@ -1,18 +1,18 @@
-# Veglia —— 一键部署 4 个服务（broker + 三端）
-# 多架构构建：docker buildx compose build --platform linux/amd64,linux/arm64
+# Veglia 开发环境编排（本地源码构建镜像 + 挂载配置文件）
+# 生产环境请使用 docker-compose.prod.yml（从 GHCR 拉取镜像）。
+# 配置文件权限：挂载到 /etc/veglia 与 /mosquitto/config 的文件需对容器用户可读（chmod 644）。
+# 多架构构建：docker buildx compose -f docker-compose.dev.yml build --platform linux/amd64,linux/arm64
 name: veglia
 
 services:
   mosquitto:
-    build:
-      context: .
-      dockerfile: docker/mosquitto.Dockerfile
-    image: veglia/mosquitto:2
+    image: eclipse-mosquitto:2
     container_name: veglia-mosquitto
     restart: unless-stopped
     ports:
       - "1883:1883"
     volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - mosquitto-data:/mosquitto/data
     healthcheck:
       test: ["CMD-SHELL", "nc -z 127.0.0.1 1883 || exit 1"]
@@ -24,6 +24,7 @@ services:
     build:
       context: .
       dockerfile: docker/publisher.Dockerfile
+    image: veglia-publisher:dev
     container_name: veglia-publisher
     restart: unless-stopped
     depends_on:
@@ -31,19 +32,14 @@ services:
         condition: service_healthy
     ports:
       - "3881:3881"
-    environment:
-      VEGLIA_MQTT_URL: mqtt://mosquitto:1883
-      VEGLIA_HTTP_PORT: "3881"
-      VEGLIA_REGION: campus-a
-      VEGLIA_DEVICE: pub-01
-      VEGLIA_PUB_MODE: generate
-      VEGLIA_TICK_MS: "1000"
-      # VEGLIA_PUB_METRICS: temperature,humidity,pressure
+    volumes:
+      - ./config/docker:/etc/veglia:ro
 
   analyzer:
     build:
       context: .
       dockerfile: docker/analyzer.Dockerfile
+    image: veglia-analyzer:dev
     container_name: veglia-analyzer
     restart: unless-stopped
     depends_on:
@@ -51,19 +47,15 @@ services:
         condition: service_healthy
     ports:
       - "3882:3882"
-    environment:
-      VEGLIA_MQTT_URL: mqtt://mosquitto:1883
-      VEGLIA_HTTP_PORT: "3882"
-      VEGLIA_DATA_DIR: /data
-      VEGLIA_REFIT_S: "10"
-      VEGLIA_HISTORY: "20000"
     volumes:
+      - ./config/docker:/etc/veglia:ro
       - analyzer-data:/data
 
   subscriber:
     build:
       context: .
       dockerfile: docker/subscriber.Dockerfile
+    image: veglia-subscriber:dev
     container_name: veglia-subscriber
     restart: unless-stopped
     depends_on:
@@ -71,9 +63,8 @@ services:
         condition: service_healthy
     ports:
       - "3883:3883"
-    environment:
-      VEGLIA_MQTT_URL: mqtt://mosquitto:1883
-      VEGLIA_HTTP_PORT: "3883"
+    volumes:
+      - ./config/docker:/etc/veglia:ro
 
 volumes:
   mosquitto-data:

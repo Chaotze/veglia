@@ -12,6 +12,8 @@ history/
 README.md
 README.zh-CN.md
 k8s/
+mosquitto/
+docker-compose*.yml
 
 # ---- Build outputs / caches ----
 publisher/build*/

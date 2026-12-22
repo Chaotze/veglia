@@ -120,8 +120,9 @@ int conf_discover(char *shared, size_t n_shared, char *own, size_t n_own) {
     snprintf(own, n_own, "%s", e);
     found |= 2;
   } else {
-    static const char *cands[] = {"publisher.ini", "config/publisher.ini", "../config/publisher.ini"};
-    for (size_t i = 0; i < 3; i++)
+    static const char *cands[] = {"publisher.ini", "config/publisher.ini", "../config/publisher.ini",
+                                  "/etc/veglia/publisher.ini"};
+    for (size_t i = 0; i < 4; i++)
       if (file_exists(cands[i])) {
         snprintf(own, n_own, "%s", cands[i]);
         found |= 2;

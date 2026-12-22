@@ -16,6 +16,5 @@ RUN adduser -D -u 1000 veglia && mkdir -p /app && chown -R veglia /app
 WORKDIR /app
 COPY --from=build /out/subscriber .
 USER veglia
-ENV VEGLIA_MQTT_URL=mqtt://mosquitto:1883 VEGLIA_HTTP_PORT=3883
 EXPOSE 3883
 CMD ["./subscriber"]

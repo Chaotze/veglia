@@ -1,5 +1,7 @@
-# Veglia 发布流水线 —— 3 端 ×（macOS 2 形态 + Linux 2 形态 + Windows 1 形态）× 2 架构 = 30 个产物
-# 触发：push tag v*（手动 workflow_dispatch 亦可）
+# Veglia 发布流水线
+#   - 桌面/CLI 产物矩阵：3 端 ×（macOS 2 形态 + Linux 2 形态 + Windows 1 形态）× 2 架构 = 30 个产物
+#   - 容器镜像：ghcr.io/chaotze/veglia-{publisher,analyzer,subscriber}（linux/amd64 + linux/arm64）
+# 触发：push tag v*（手动 workflow_dispatch 亦可，镜像始终发布，Release 仅 tag 时创建）
 # 说明：每个平台一个 job，内部调用 release/release.sh 并设置 VEGLIA_PLATFORMS/VEGLIA_ARCHS，
 #       脚本统一负责 CLI / GUI 形态、命名与打包，避免 CI 与本地逻辑分叉。
 name: release
@@ -11,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  packages: write
 
 jobs:
   # ─────────────────────────── macOS（darwin：CLI tar.gz + .app/.dmg，x86_64 + aarch64）
@@ -99,10 +102,45 @@ jobs:
           path: release/dist/*
           if-no-files-found: warn
 
+  # ─────────────────────────── 容器镜像（GHCR，linux/amd64 + linux/arm64）
+  images:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        end: [publisher, analyzer, subscriber]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Image metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/veglia-${{ matrix.end }}
+          tags: |
+            type=ref,event=tag
+            type=sha,prefix=sha-,format=short
+            type=raw,value=latest
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/${{ matrix.end }}.Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.end }}
+          cache-to: type=gha,scope=${{ matrix.end }},mode=max
+
   # ─────────────────────────── 汇总发布
   github-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [darwin, windows, linux]
+    needs: [darwin, windows, linux, images]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
