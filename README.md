@@ -120,12 +120,26 @@ Every end shares one design system, in light and dark. A few highlights:
 
 ## Quick start (Docker Compose)
 
+Two compose files are provided. Both mount `config/docker/` into `/etc/veglia/` and
+`mosquitto/mosquitto.conf` into `/mosquitto/config/`; the mounted files must be readable
+by the container users (`chmod 644`).
+
 ```bash
-docker compose up --build
+# development: build images from the local source tree
+docker compose -f docker-compose.dev.yml up -d --build
+
+# production: pull prebuilt images from GHCR (published by the release workflow)
+docker compose -f docker-compose.prod.yml pull
+docker compose -f docker-compose.prod.yml up -d
+# VEGLIA_TAG=v1.0.0 docker compose -f docker-compose.prod.yml up -d   # pin a release tag
+
 # Publisher  http://localhost:3881
 # Analyzer   http://localhost:3882
 # Subscriber http://localhost:3883
 ```
+
+Images are published to `ghcr.io/chaotze/veglia-{publisher,analyzer,subscriber}` for
+`linux/amd64` and `linux/arm64`.
 
 ## The three ends
 
@@ -143,7 +157,7 @@ Dependencies: a C compiler (macOS: WebKit; Linux: GTK3 + webkit2gtk-4.1), Go ≥
 
 ```bash
 # broker
-docker compose up -d mosquitto
+docker compose -f docker-compose.dev.yml up -d mosquitto
 
 # publisher
 bash scripts/sync-web.sh     # sync shared web assets before a source build
@@ -169,8 +183,8 @@ built-in defaults < veglia.ini (shared) < publisher.ini / analyzer.ini / subscri
 ```
 
 - Shared file lookup: `$VEGLIA_CONFIG` → `./veglia.ini` → `./config/veglia.ini` → `/etc/veglia/veglia.ini`.
-- Per-end file: `$VEGLIA_PUBLISHER_CONFIG` / `$VEGLIA_ANALYZER_CONFIG` / `$VEGLIA_SUBSCRIBER_CONFIG` → local → `config/`.
-- Templates in [config/](config/).
+- Per-end file: `$VEGLIA_PUBLISHER_CONFIG` / `$VEGLIA_ANALYZER_CONFIG` / `$VEGLIA_SUBSCRIBER_CONFIG` → local → `config/` → `/etc/veglia/<end>.ini`.
+- Templates in [config/](config/); container templates in [config/docker/](config/docker/).
 
 Common env vars (`VEGLIA_` prefix; legacy unprefixed names still work): `VEGLIA_MQTT_URL`
 (or `VEGLIA_MQTT_HOST`/`VEGLIA_MQTT_PORT`), `VEGLIA_HTTP_PORT`, `VEGLIA_REGION`, `VEGLIA_DEVICE`,
@@ -235,7 +249,7 @@ analyzer/     Python analyzer (forecast engine + FastAPI + SQLite + Web UI; web/
 subscriber/   Go subscriber (paho.golang MQTT5 + Web UI)
 desktop/      Cross-platform WebView shell shared by GUI builds
 mosquitto/    broker config
-config/       INI templates (shared + per-end)
+config/       INI templates (shared + per-end); config/docker/ for Compose containers
 examples/     sample data (real weather)
 docs/         protocol + design system
 docker/       Dockerfiles

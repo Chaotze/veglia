@@ -115,12 +115,24 @@ flowchart LR
 
 ## 快速开始（Docker Compose）
 
+仓库提供两套编排文件。两者都把 `config/docker/` 挂载到 `/etc/veglia/`，把
+`mosquitto/mosquitto.conf` 挂载到 `/mosquitto/config/`；挂载文件需对容器用户可读（`chmod 644`）。
+
 ```bash
-docker compose up --build
+# 开发环境：从本地源码构建镜像
+docker compose -f docker-compose.dev.yml up -d --build
+
+# 生产环境：从 GHCR 拉取已发布镜像
+docker compose -f docker-compose.prod.yml pull
+docker compose -f docker-compose.prod.yml up -d
+# VEGLIA_TAG=v1.0.0 docker compose -f docker-compose.prod.yml up -d   # 固定发布版本
+
 # 发布端  http://localhost:3881
 # 分析端  http://localhost:3882
 # 订阅端  http://localhost:3883
 ```
+
+镜像发布到 `ghcr.io/chaotze/veglia-{publisher,analyzer,subscriber}`，支持 `linux/amd64` 与 `linux/arm64`。
 
 ## 三端
 
@@ -138,7 +150,7 @@ docker compose up --build
 
 ```bash
 # broker
-docker compose up -d mosquitto
+docker compose -f docker-compose.dev.yml up -d mosquitto
 
 # 发布端
 bash scripts/sync-web.sh     # 首次从源码构建前同步 shared/ 公共 Web 资源
@@ -164,8 +176,8 @@ cd subscriber && go build -o build/subscriber . && ./build/subscriber   # :3883
 ```
 
 - 共享文件查找：`$VEGLIA_CONFIG` → `./veglia.ini` → `./config/veglia.ini` → `/etc/veglia/veglia.ini`。
-- 各端自有文件：`$VEGLIA_PUBLISHER_CONFIG` / `$VEGLIA_ANALYZER_CONFIG` / `$VEGLIA_SUBSCRIBER_CONFIG` → 本地 → `config/`。
-- 模板见 [config/](config/)。
+- 各端自有文件：`$VEGLIA_PUBLISHER_CONFIG` / `$VEGLIA_ANALYZER_CONFIG` / `$VEGLIA_SUBSCRIBER_CONFIG` → 本地 → `config/` → `/etc/veglia/<end>.ini`。
+- 模板见 [config/](config/)；容器用模板见 [config/docker/](config/docker/)。
 
 常用环境变量（统一 `VEGLIA_` 前缀，旧的无前缀名仍兼容）：`VEGLIA_MQTT_URL`（或 `VEGLIA_MQTT_HOST`/`VEGLIA_MQTT_PORT`）、
 `VEGLIA_HTTP_PORT`、`VEGLIA_REGION`、`VEGLIA_DEVICE`、`VEGLIA_PUB_MODE`（`generate|sample|idle`）、`VEGLIA_TICK_MS`、
@@ -228,7 +240,7 @@ subscriber/   Go 订阅端（paho.golang MQTT5 + Web UI）
 desktop/      跨平台 WebView 桌面壳（GUI 版共用）
 scripts/      sync-web.sh（同步公共 Web 资源）、embed-web.py（把 Web 资源嵌入 C/Python）、pack-windows.py（Windows 单 exe 拼接）
 mosquitto/    broker 配置
-config/       INI 配置模板（共享 + 各端）
+config/       INI 配置模板（共享 + 各端）；config/docker/ 供 Compose 容器挂载
 examples/     样本数据（真实气象）
 docs/         协议与设计体系
 docker/       各端 Dockerfile

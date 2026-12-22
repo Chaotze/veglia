@@ -14,7 +14,7 @@ Veglia v__VEGLIA_VERSION__ · __VEGLIA_END__ · __VEGLIA_DESC__
   http://127.0.0.1:__VEGLIA_PORT__/
 
 前置：MQTT 5 broker（默认 mqtt://127.0.0.1:1883），例如：
-  docker compose up -d mosquitto
+  docker compose -f docker-compose.dev.yml up -d mosquitto
 
 配置优先级：命令行 > 环境变量（VEGLIA_ 前缀）> 各端 ini > veglia.ini > 内置默认
 常用环境变量：VEGLIA_MQTT_URL、VEGLIA_HTTP_PORT、VEGLIA_REGION、VEGLIA_DEVICE、

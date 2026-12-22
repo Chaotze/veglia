@@ -1,5 +1,5 @@
 # 三端 Deployment + Service
-# 镜像需先推送到 registry（替换 image: 前缀），或本地加载（k3s: import / kind: load / OrbStack 直接可用 compose 构建的镜像名）
+# 镜像来自 GHCR（ghcr.io/chaotze/veglia-<end>），或本地加载开发镜像（k3s: import / kind: load）
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: publisher
-          image: veglia/publisher:latest   # docker compose build 后本地可用
+          image: ghcr.io/chaotze/veglia-publisher:latest
           imagePullPolicy: IfNotPresent
           ports: [{ containerPort: 3881, name: http }]
           env:
@@ -56,7 +56,7 @@ spec:
     spec:
       containers:
         - name: analyzer
-          image: veglia/analyzer:latest
+          image: ghcr.io/chaotze/veglia-analyzer:latest
           imagePullPolicy: IfNotPresent
           ports: [{ containerPort: 3882, name: http }]
           env:
@@ -111,7 +111,7 @@ spec:
     spec:
       containers:
         - name: subscriber
-          image: veglia/subscriber:latest
+          image: ghcr.io/chaotze/veglia-subscriber:latest
           imagePullPolicy: IfNotPresent
           ports: [{ containerPort: 3883, name: http }]
           env:
