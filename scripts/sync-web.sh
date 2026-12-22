@@ -4,7 +4,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 for web in "$ROOT/publisher/web" "$ROOT/analyzer/web" "$ROOT/subscriber/web"; do
   mkdir -p "$web"
+  find "$web" -mindepth 1 -maxdepth 1 ! -name 'index.html' -exec rm -rf {} +
   cp -R "$ROOT/shared/assets/web/." "$web/"
   cp "$ROOT/shared/web/ui.css" "$ROOT/shared/web/ui.js" "$ROOT/shared/web/theme-init.js" "$web/"
+  find "$web" -type f ! -name 'index.html' -exec chmod 644 {} +
+  find "$web" -type d -exec chmod 755 {} +
 done
 echo "[sync-web] 已同步公共 Web 资源到 publisher/web、analyzer/web、subscriber/web"
