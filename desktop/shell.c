@@ -380,6 +380,12 @@ static void kill_backend(void) {
     g_pid = -1;
   }
 }
+static void on_term(int sig) {
+  (void) sig;
+  kill_backend();
+  cleanup_temp();
+  _exit(0);
+}
 #endif
 
 static void url_host_port(const char *url, char *host, size_t hn, int *port) {
@@ -543,9 +549,6 @@ int main(int argc, char **argv) {
   int width = 1280, height = 860;
   int no_webui = 0;
   int force_gui = 0;
-  int env_no_webui = 0;
-  if (getenv("VEGLIA_WEBUI") && !strcmp(getenv("VEGLIA_WEBUI"), "0")) env_no_webui = 1;
-  if (getenv("VEGLIA_GUI") && !strcmp(getenv("VEGLIA_GUI"), "0")) env_no_webui = 1;
 
   char *passthru[64];
   int npass = 0;
@@ -563,6 +566,59 @@ int main(int argc, char **argv) {
   }
   if (dashdash > 0) for (int i = dashdash; i < argc && npass < 60; i++) passthru[npass++] = argv[i];
 
+  char self[1024];
+  self_path(self, sizeof self);
+  path_dirname(self, g_exe_dir, sizeof g_exe_dir);
+  detect_end(self);
+
+  /* 启动决策 */
+  int want_gui;
+#ifdef _WIN32
+  if (force_gui) want_gui = 1;
+  else if (no_webui) want_gui = 0;
+  else if (GetConsoleWindow() == NULL) want_gui = 1;       /* 无控制台 → 图形界面 */
+  else if (!launched_from_console()) {                     /* 双击：独占控制台 → 隐藏并进入图形界面 */
+    ShowWindow(GetConsoleWindow(), SW_HIDE);
+    FreeConsole();
+    want_gui = 1;
+  } else want_gui = 0;                                     /* 控制台 → 命令行语义 */
+#else
+  want_gui = no_webui ? 0 : 1;
+  (void) force_gui;
+#endif
+
+#ifndef _WIN32
+  /* 命令行形态：不创建临时目录，直接 exec 后端（默认 WebUI，--no-webui 透传） */
+  if (!want_gui) {
+    static char guessed[1024];
+    if (!backend || !*backend) {
+      const char *ends[] = {"publisher", "analyzer", "subscriber"};
+      for (int i = 0; i < 3 && (!backend || !*backend); i++) {
+        char cand[1200];
+        snprintf(cand, sizeof cand, "%s/veglia-%s", g_exe_dir, ends[i]);
+        struct stat st;
+        if (stat(cand, &st) != 0) continue;
+        if (!strcmp(cand, self)) continue;
+        snprintf(guessed, sizeof guessed, "%s", cand);
+        backend = guessed;
+      }
+    }
+    if (!backend || !*backend) {
+      fprintf(stderr, "[shell] 需要 --backend 或 VEGLIA_BACKEND\n");
+      return 2;
+    }
+    char *args[66];
+    int n = 0;
+    args[n++] = (char *) backend;
+    for (int i = 0; i < npass && n < 62; i++) args[n++] = passthru[i];
+    if (no_webui) args[n++] = (char *) "--no-webui";
+    args[n] = NULL;
+    execv(backend, args);
+    perror("execv");
+    return 1;
+  }
+#endif
+
   if (make_temp_dir() != 0) {
     fprintf(stderr, "[shell] 无法创建临时目录\n");
     return 1;
@@ -575,12 +631,9 @@ int main(int argc, char **argv) {
   }
 #else
   redirect_user_dirs();
+  signal(SIGINT, on_term);
+  signal(SIGTERM, on_term);
 #endif
-
-  char self[1024];
-  self_path(self, sizeof self);
-  path_dirname(self, g_exe_dir, sizeof g_exe_dir);
-  detect_end(self);
 
   /* Windows 单 exe：若自身尾部嵌入了后端，释放到临时目录 */
   static char embedded_backend[1300];
@@ -600,12 +653,12 @@ int main(int argc, char **argv) {
 #endif
   }
   if (!backend || !*backend) {
-    /* 自动推断：同目录的 veglia-<end>（把本程序名末尾的 -shell/-gui 去掉） */
+    /* 自动推断：同目录的 veglia-<end> */
     static char guessed[1024];
     const char *ends[] = {"publisher", "analyzer", "subscriber"};
-    for (int i = 0; i < 3 && !backend; i++) {
+    for (int i = 0; i < 3 && (!backend || !*backend); i++) {
       const char *suffixes[] = {"-server", ""};
-      for (int k = 0; k < 2 && !backend; k++) {
+      for (int k = 0; k < 2 && (!backend || !*backend); k++) {
         char cand[1200];
 #ifdef _WIN32
         snprintf(cand, sizeof cand, "%s\\veglia-%s%s.exe", g_exe_dir, ends[i], suffixes[k]);
@@ -637,45 +690,22 @@ int main(int argc, char **argv) {
   redirect_user_dirs();
 #endif
 
-  /* 启动决策 */
-  int want_gui;
 #ifdef _WIN32
-  if (force_gui) want_gui = 1;
-  else if (no_webui) want_gui = 0;
-  else if (GetConsoleWindow() == NULL) want_gui = 1;       /* 无控制台 → 图形界面 */
-  else if (!launched_from_console()) {                     /* 双击：独占控制台 → 隐藏并进入图形界面 */
-    ShowWindow(GetConsoleWindow(), SW_HIDE);
-    FreeConsole();
-    want_gui = 1;
-  } else want_gui = 0;                                     /* 控制台 → 命令行语义 */
-#else
-  if (no_webui) want_gui = 0;
-  else want_gui = 1;
-  (void) force_gui;
-  (void) env_no_webui;
-#endif
-
-  /* 无窗口：直接运行后端（透传参数；GUI 程序 --no-webui 时补上 --no-webui） */
+  /* 控制台形态：直接运行后端（透传参数；--no-webui 时补上 --no-webui），结束后清理临时目录 */
   if (!want_gui) {
-    char *args[66];
-    int n = 0;
-    args[n++] = g_backend;
-    for (int i = 0; i < npass && n < 62; i++) args[n++] = passthru[i];
-    if (no_webui) args[n++] = (char *) "--no-webui";
-    args[n] = NULL;
-#ifdef _WIN32
     char cmd[4096];
     snprintf(cmd, sizeof cmd, "\"%s\"", g_backend);
-    for (int i = 1; i < n; i++) {
+    for (int i = 0; i < npass; i++) {
       strncat(cmd, " ", sizeof(cmd) - strlen(cmd) - 1);
-      if (strchr(args[i], ' ') || strchr(args[i], '\t')) {
+      if (strchr(passthru[i], ' ') || strchr(passthru[i], '\t')) {
         strncat(cmd, "\"", sizeof(cmd) - strlen(cmd) - 1);
-        strncat(cmd, args[i], sizeof(cmd) - strlen(cmd) - 1);
+        strncat(cmd, passthru[i], sizeof(cmd) - strlen(cmd) - 1);
         strncat(cmd, "\"", sizeof(cmd) - strlen(cmd) - 1);
       } else {
-        strncat(cmd, args[i], sizeof(cmd) - strlen(cmd) - 1);
+        strncat(cmd, passthru[i], sizeof(cmd) - strlen(cmd) - 1);
       }
     }
+    if (no_webui) strncat(cmd, " --no-webui", sizeof(cmd) - strlen(cmd) - 1);
     STARTUPINFOA si;
     ZeroMemory(&si, sizeof si);
     si.cb = sizeof si;
@@ -691,13 +721,8 @@ int main(int argc, char **argv) {
     CloseHandle(pi.hThread);
     cleanup_temp();
     return (int) code;
-#else
-    execv(g_backend, args);
-    perror("execv");
-    cleanup_temp();
-    return 1;
-#endif
   }
+#endif
 
   if (spawn_gui_backend(passthru, npass) != 0) {
     fprintf(stderr, "[shell] 无法启动后端 %s\n", g_backend);

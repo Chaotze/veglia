@@ -28,7 +28,11 @@ log = logging.getLogger("veglia.analyzer")
 
 def _read_version() -> str:
     try:
+        import sys
         from pathlib import Path
+        base = getattr(sys, "_MEIPASS", None)
+        if base:
+            return (Path(base) / "VERSION").read_text().strip()
         return (Path(__file__).resolve().parents[2] / "shared" / "VERSION").read_text().strip()
     except Exception:
         return "0.0.0-dev"
