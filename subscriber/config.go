@@ -59,13 +59,22 @@ func envCompat(name string) string {
 	return os.Getenv(name)
 }
 
-// findConfig: $VEGLIA_<ENV_VAR> → 旧 $ENV_VAR → 本地路径候选
-func findConfig(envName string, candidates ...string) string {
-	if p := envCompat(envName); p != "" {
+// findConfig: 显式路径（$VEGLIA_<NAME>，兼容旧 $<NAME>）→ 本地路径候选
+// NAME 为不含前缀的键名；shared 配置（veglia.ini）只认 VEGLIA_CONFIG
+func findConfig(name string, candidates ...string) string {
+	if p := os.Getenv("VEGLIA_" + name); p != "" {
 		if _, err := os.Stat(p); err == nil {
 			return p
 		}
 		return ""
+	}
+	if name != "CONFIG" {
+		if p := os.Getenv(name); p != "" {
+			if _, err := os.Stat(p); err == nil {
+				return p
+			}
+			return ""
+		}
 	}
 	for _, c := range candidates {
 		if _, err := os.Stat(c); err == nil {
