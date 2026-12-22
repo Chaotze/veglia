@@ -98,7 +98,7 @@ if [ "${ARGS[0]:-}" = "--matrix" ]; then print_matrix; exit 0; fi
 # 选择要构建的端
 SELECTED=()
 if [ $# -eq 0 ]; then SELECTED=("${ENDPOINTS[@]}"); else
-  for a in "$@"; do case " ${ENDPOINTS[*]} " in *" $a "*) SELECTED+=("$a");; *) warn "未知端 $a，跳过";; esac; done
+  for a in "$@"; do case " ${ENDPOINTS[*]} " in *" $a "*) SELECTED+=("$a");; *) warn "未知端 ${a}，跳过";; esac; done
 fi
 want() { [[ " ${SELECTED[*]} " == *" $1 "* ]]; }
 
@@ -123,22 +123,23 @@ render_readme() { # <end> <out>
 docker_build() {
   local plat="$1" img="$2" script="$3" cout="$4" hout="$5"
   have docker || return 1
-  local cid mount_ok=0
-  cid="$(docker create --platform "$plat" -w /src "$img" bash -lc "$script" 2>/dev/null)" || return 1
-  if docker run --rm --platform "$plat" -v "$ROOT":/src "$img" test -r /src/shared/VERSION >/dev/null 2>&1; then
-    mount_ok=1
-    docker rm "$cid" >/dev/null 2>&1
+  local cid
+  if docker run --rm --platform "$plat" -v "$ROOT":/src "$img" cat /src/shared/VERSION >/dev/null 2>&1; then
     cid="$(docker create --platform "$plat" -v "$ROOT":/src -w /src "$img" bash -lc "$script" 2>/dev/null)" || return 1
   else
-    local tarpipe
-    tarpipe="$(mktemp "${TMPDIR:-/tmp}/veglia-src.XXXXXX.tar")"
-    COPYFILE_DISABLE=1 tar -cf "$tarpipe" \
+    # 绑定挂载不可用（如 macOS 上目录权限受限）：打包源码后 docker cp 进容器解压
+    local tarball
+    tarball="$(mktemp "${TMPDIR:-/tmp}/veglia-src.XXXXXX.tar")"
+    COPYFILE_DISABLE=1 tar -cf "$tarball" \
       --exclude='.git' --exclude='.venv' --exclude='.venv*' --exclude='build*' \
       --exclude='release/dist' --exclude='release/.stage' --exclude='.cache' \
       --exclude='__pycache__' --exclude='.DS_Store' --exclude='history' --exclude='docs' \
       -C "$ROOT" shared publisher analyzer subscriber third_party desktop examples config scripts release 2>/dev/null
-    docker cp "$tarpipe" "$cid":/src >/dev/null 2>&1 || { rm -f "$tarpipe"; docker rm -f "$cid" >/dev/null; return 1; }
-    rm -f "$tarpipe"
+    cid="$(docker create --platform "$plat" -w / "$img" bash -lc "set -e; mkdir -p /src && tar -xf /tmp/veglia-src.tar -C /src && cd /src && $script" 2>/dev/null)"
+    if [ -z "$cid" ] || ! docker cp "$tarball" "$cid":/tmp/veglia-src.tar >/dev/null 2>&1; then
+      rm -f "$tarball"; [ -n "$cid" ] && docker rm -f "$cid" >/dev/null 2>&1; return 1
+    fi
+    rm -f "$tarball"
   fi
   docker start -a "$cid" >/dev/null 2>&1
   local rc=$?
@@ -146,7 +147,6 @@ docker_build() {
     docker cp "$cid":"$cout" "$hout" >/dev/null 2>&1 || rc=1
   fi
   docker rm -f "$cid" >/dev/null 2>&1
-  [ $mount_ok -eq 1 ] && rm -rf "$ROOT/release/.stage-docker" 2>/dev/null
   return $rc
 }
 
@@ -224,7 +224,7 @@ build_ana_backend() { # <plat> <arch> <outfile>
       rm -rf "$work" ;;
     windows)
       if [ "$HOST_OS" != windows ]; then
-        warn "analyzer windows-$a：需在 Windows runner 上冻结 Python，本机跳过"; return 1
+        warn "analyzer windows-${a}：需在 Windows runner 上冻结 Python，本机跳过"; return 1
       fi
       local venv="$ANA/.venv-build-win-$a"
       rm -rf "$venv"
@@ -399,7 +399,7 @@ ensure_appimagetool() { # <arch amd64|aarch64>
 pkg_linux_appimage() { # <end> <arch> <backend> <shell>
   local e="$1" a="$2" backend="$3" shell="$4"
   local apparch="x86_64"; [ "$a" = aarch64 ] && apparch="aarch64"
-  local tool; tool="$(ensure_appimagetool "$a")" || { warn "$e linux $a：appimagetool 下载失败，跳过 AppImage"; return 1; }
+  local tool; tool="$(ensure_appimagetool "$a")" || { warn "$e linux ${a}：appimagetool 下载失败，跳过 AppImage"; return 1; }
   local stage="$STAGE_ROOT/veglia-$e-linux-$a-gui"
   fresh "$stage"
   local appdir="$stage/AppDir"
@@ -433,9 +433,9 @@ APPRUN
   if [ "$HOST_OS" = linux ] && [ "$(uname -m)" = "$apparch" ] && have file; then
     ( cd "$appdir" && ARCH="$apparch" APPIMAGE_EXTRACT_AND_RUN=1 "$tool" --no-appstream "$appdir" "$DIST/$name" >/dev/null 2>&1 ) || return 1
   else
-    local img; img="$(linux_image "$plat")" || { warn "$e linux $a：缺少 docker 镜像，跳过 AppImage"; return 1; }
+    local img; img="$(linux_image "$plat")" || { warn "$e linux ${a}：缺少 docker 镜像，跳过 AppImage"; return 1; }
     local cid
-    cid="$(docker create --platform "$plat" -w /tmp "$img" bash -lc "set -e; mkdir -p /tmp/AppDir /out; ARCH=$apparch APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool --no-appstream /tmp/AppDir /out/app.AppImage >/dev/null" 2>/dev/null)" || return 1
+    cid="$(docker create --platform "$plat" -w /tmp "$img" bash -lc "set -e; command -v file >/dev/null || { apt-get update -qq >/dev/null && apt-get install -y -qq file >/dev/null; }; mkdir -p /tmp/AppDir /out; ARCH=$apparch APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool --no-appstream /tmp/AppDir /out/app.AppImage >/dev/null" 2>/dev/null)" || return 1
     docker cp "$tool" "$cid":/tmp/appimagetool >/dev/null 2>&1 || { docker rm -f "$cid" >/dev/null; return 1; }
     docker cp "$appdir/." "$cid":/tmp/AppDir >/dev/null 2>&1 || { docker rm -f "$cid" >/dev/null; return 1; }
     if docker start -a "$cid" >/dev/null 2>&1; then
@@ -495,7 +495,7 @@ for e in "${SELECTED[@]}"; do
           if build_shell_macos "$a" "$shell" && pkg_macos_dmg "$e" "$a" "$backend" "$shell"; then
             BUILT=$((BUILT+1))
           else
-            warn "$e macos $a：GUI 壳或 DMG 构建失败，跳过"; SKIPLIST+=("$e-macos-$a-gui"); SKIPPED=$((SKIPPED+1))
+            warn "$e macos ${a}：GUI 壳或 DMG 构建失败，跳过"; SKIPLIST+=("$e-macos-$a-gui"); SKIPPED=$((SKIPPED+1))
           fi ;;
         linux)
           pkg_cli "$e" "$p" "$a" "$backend" && BUILT=$((BUILT+1))
@@ -503,14 +503,14 @@ for e in "${SELECTED[@]}"; do
           if build_shell_linux "$a" "$shell" && pkg_linux_appimage "$e" "$a" "$backend" "$shell"; then
             BUILT=$((BUILT+1))
           else
-            warn "$e linux $a：GUI 壳或 AppImage 构建失败，跳过"; SKIPLIST+=("$e-linux-$a-gui"); SKIPPED=$((SKIPPED+1))
+            warn "$e linux ${a}：GUI 壳或 AppImage 构建失败，跳过"; SKIPLIST+=("$e-linux-$a-gui"); SKIPPED=$((SKIPPED+1))
           fi ;;
         windows)
           launcher="$bstage/veglia-$e-launcher.exe"
           if build_shell_windows "$a" "$launcher" && pkg_windows_zip "$e" "$a" "$launcher" "$backend"; then
             BUILT=$((BUILT+1))
           else
-            warn "$e windows $a：单文件启动器构建失败，跳过"; SKIPLIST+=("$e-windows-$a"); SKIPPED=$((SKIPPED+1))
+            warn "$e windows ${a}：单文件启动器构建失败，跳过"; SKIPLIST+=("$e-windows-$a"); SKIPPED=$((SKIPPED+1))
           fi ;;
       esac
       rm -rf "$bstage"
