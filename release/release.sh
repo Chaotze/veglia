@@ -78,6 +78,12 @@ HOST_OS="$(host_os)"
 host_arch() {
   if [ "$HOST_OS" = windows ]; then
     local pa="${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-}}"
+    # x64 模拟进程（如 ARM64 Windows 上的 Git Bash）里进程级变量仍是 AMD64，读取 Machine 级系统值
+    if have powershell; then
+      local mpa
+      mpa="$(powershell -NoProfile -Command "[System.Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE','Machine')" 2>/dev/null | tr -d '\r\n ')"
+      [ -n "$mpa" ] && pa="$mpa"
+    fi
     case "$pa" in
       ARM64) echo aarch64; return ;;
       AMD64) echo x86_64; return ;;
