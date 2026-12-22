@@ -1,4 +1,4 @@
-// gui.go — 桌面套壳：服务就绪后在默认浏览器打开 UI（--no-gui / VEGLIA_GUI=0 关闭）
+// gui.go — 服务就绪后在默认浏览器打开 UI（--no-webui / VEGLIA_WEBUI=0，兼容 VEGLIA_GUI=0 关闭）
 package main
 
 import (
@@ -12,10 +12,16 @@ import (
 	"time"
 )
 
-// guiEnabled 解析 GUI 开关：CLI > 环境变量 > 默认开启
-func guiEnabled(noGUI bool) bool {
-	if noGUI {
+// guiEnabled 解析 WebUI 自动打开开关：CLI > 环境变量 > 默认开启
+func guiEnabled(noWebUI bool) bool {
+	if noWebUI {
 		return false
+	}
+	if v, ok := os.LookupEnv("VEGLIA_WEBUI"); ok {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "0", "false", "no", "off":
+			return false
+		}
 	}
 	if v, ok := os.LookupEnv("VEGLIA_GUI"); ok {
 		switch strings.ToLower(strings.TrimSpace(v)) {

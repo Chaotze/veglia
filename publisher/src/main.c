@@ -1,4 +1,4 @@
-// main.c — 发布端入口：参数解析、事件循环线程、webview（桌面版）
+// main.c — 发布端入口：参数解析、事件循环线程、WebUI 自动打开
 #include "app.h"
 #include "conf.h"
 #include <getopt.h>
@@ -25,8 +25,6 @@ static void on_signal(int sig) {
   (void) sig;
   g_stop = 1;
 }
-
-int gui_run(const char *url);  // gui.c
 
 // 分层解析：CLI（显式给出）> 环境变量 > INI > 默认值
 static const char *resolve_str(const char *cli, const char *env_name, const char *section, const char *key,
@@ -82,7 +80,7 @@ static void usage(void) {
           "  --seed N          生成器随机种子\n"
           "  --root DIR        Web 静态目录（默认 web）\n"
           "  --sample-dir DIR  样本数据目录（默认自动查找 examples/）\n"
-          "  --gui / --no-gui  强制桌面窗口 / 无头（默认：双击无控制台→GUI，终端→无头）\n"
+          "  --no-webui        不自动打开浏览器（Web 服务仍监听）\n"
           "  --no-autostart    启动后不自动开始发布\n"
           "配置优先级：命令行 > 环境变量 > publisher.ini > veglia.ini > 默认值\n",
           VEGLIA_VERSION);
@@ -92,15 +90,15 @@ int main(int argc, char **argv) {
   const char *port = NULL, *broker = NULL, *region = NULL, *device = NULL, *mode = NULL;
   const char *metrics_csv = NULL, *root = "web", *sample_dir = NULL;
   const char *tick_arg = NULL, *seed_arg = NULL;
-  int gui_mode = -1;  // -1 未指定；1 强制 GUI；0 强制无头
+  int webui_mode = -1;  // -1 未指定；1 启用 WebUI；0 关闭
   bool autostart = true;
 
   static struct option longopts[] = {
       {"port", 1, NULL, 'p'},        {"broker", 1, NULL, 'b'},     {"region", 1, NULL, 'r'},
       {"device", 1, NULL, 'd'},      {"mode", 1, NULL, 'm'},       {"tick-ms", 1, NULL, 't'},
       {"metrics", 1, NULL, 'M'},     {"seed", 1, NULL, 's'},       {"root", 1, NULL, 'R'},
-      {"sample-dir", 1, NULL, 'S'},  {"gui", 0, NULL, 'g'},        {"no-gui", 0, NULL, 'G'},
-      {"no-autostart", 0, NULL, 'N'}, {"help", 0, NULL, 'h'},      {NULL, 0, NULL, 0}};
+      {"sample-dir", 1, NULL, 'S'},  {"gui", 0, NULL, 'g'},        {"no-webui", 0, NULL, 'G'},
+      {"no-gui", 0, NULL, 'G'},      {"no-autostart", 0, NULL, 'N'}, {"help", 0, NULL, 'h'}, {NULL, 0, NULL, 0}};
   int ch;
   while ((ch = getopt_long(argc, argv, "", longopts, NULL)) != -1) {
     switch (ch) {
@@ -114,8 +112,8 @@ int main(int argc, char **argv) {
       case 's': seed_arg = optarg; break;
       case 'R': root = optarg; break;
       case 'S': sample_dir = optarg; break;
-      case 'g': gui_mode = 1; break;
-      case 'G': gui_mode = 0; break;
+      case 'g': webui_mode = 1; break;
+      case 'G': webui_mode = 0; break;
       case 'N': autostart = false; break;
       default: usage();
         return ch == 'h' ? 0 : 2;
@@ -194,20 +192,19 @@ int main(int argc, char **argv) {
 
   if (metrics_csv && *metrics_csv) app_set_enabled_metrics(metrics_csv);
 
-  // 二合一启动决策：
-  //   显式 --gui/--no-gui 优先；否则 Windows 下“有无控制台”决定（双击无控制台→GUI，终端有控制台→无头）；
-  //   其他平台沿用旧默认（macOS 桌面版默认 GUI，headless 构建由编译期去掉 VEGLIA_GUI）。
-  bool gui;
-  if (gui_mode >= 0) {
-    gui = gui_mode == 1;
+  // WebUI 自动打开决策：--no-webui > --gui > VEGLIA_WEBUI > VEGLIA_GUI > 默认开启
+  bool webui;
+  if (webui_mode >= 0) {
+    webui = webui_mode == 1;
   } else {
-#ifdef _WIN32
-    gui = GetConsoleWindow() == NULL;  // 双击运行无控制台 → 桌面窗口
-#else
-    gui = true;
-#endif
+    const char *e = getenv("VEGLIA_WEBUI");
+    if (!e || !*e) e = getenv("VEGLIA_GUI");
+    bool off = false;
+    if (e && *e) {
+      off = !strcmp(e, "0") || !strcasecmp(e, "false") || !strcasecmp(e, "no") || !strcasecmp(e, "off");
+    }
+    webui = !off;
   }
-  // 终端里想强制弹桌面窗口：--gui 即可（上面已处理）。
 
   if (app_start_http(root, port) != 0) return 1;
 
@@ -222,26 +219,22 @@ int main(int argc, char **argv) {
     if (err[0]) fprintf(stderr, "[publisher] %s\n", err);
   }
 
-#ifdef VEGLIA_GUI
-  if (gui) {
-    pthread_t th;
-    if (pthread_create(&th, NULL, worker_loop, NULL) != 0) {
-      fprintf(stderr, "[publisher] 无法启动工作线程，回退为 headless\n");
-      worker_loop(NULL);
-    } else {
-      char url[64];
-      snprintf(url, sizeof url, "http://127.0.0.1:%s/", port);
-      gui_run(url);
-      g_stop = 1;
-      pthread_join(th, NULL);
-    }
-  } else {
-    worker_loop(NULL);
-  }
+  if (webui) {
+    char url[128];
+    snprintf(url, sizeof url, "http://127.0.0.1:%s/", port);
+#ifdef _WIN32
+    Sleep(400);
+    open_browser(url);
 #else
-  (void) gui;
-  worker_loop(NULL);
+    pid_t opener = fork();
+    if (opener == 0) {
+      usleep(400 * 1000);
+      open_browser(url);
+      _exit(0);
+    }
 #endif
+  }
+  worker_loop(NULL);
 
   mqtt_shutdown();
   for (int i = 0; i < 8; i++) mg_mgr_poll(&s_mgr, 30);  // 冲刷断开报文

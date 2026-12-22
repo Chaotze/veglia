@@ -1,5 +1,12 @@
 // common.c — 发布端公共工具实现
 #include "common.h"
+#ifdef _WIN32
+#include <windows.h>
+#include <shellapi.h>
+#else
+#include <unistd.h>
+#include <sys/wait.h>
+#endif
 #include <ctype.h>
 #include <math.h>
 #include <stdarg.h>
@@ -114,4 +121,23 @@ void fmt_duration(double seconds, char *out, size_t n) {
   if (seconds < 60) snprintf(out, n, "%.1fs", seconds);
   else if (seconds < 3600) snprintf(out, n, "%.0fm%02.0fs", floor(seconds / 60), fmod(seconds, 60));
   else snprintf(out, n, "%.0fh%02.0fm", floor(seconds / 3600), fmod(seconds / 60, 60));
+}
+
+
+void open_browser(const char *url) {
+#ifdef _WIN32
+  ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL);
+#else
+  pid_t pid = fork();
+  if (pid == 0) {
+#ifdef __APPLE__
+    execlp("open", "open", url, (char *) NULL);
+#else
+    execlp("xdg-open", "xdg-open", url, (char *) NULL);
+#endif
+    _exit(127);
+  } else if (pid > 0) {
+    waitpid(pid, NULL, 0);
+  }
+#endif
 }

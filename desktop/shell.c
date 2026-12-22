@@ -1,28 +1,246 @@
 /* shell.c — Veglia 桌面套壳（跨平台 webview 原生窗口）
- * 职责：拉起同目录后端可执行文件 → 等待 HTTP 就绪 → 用 webview 原生窗口加载 UI。
- * 关闭窗口时结束子进程。无头模式（--no-gui）直接透传给后端，不创建窗口。
+ * 职责：准备临时运行目录（WebView 数据/XDG/HOME 全部重定向到 tmp，退出即删）→
+ *       拉起后端（--no-webui）→ 等待 HTTP 就绪 → 用 webview 原生窗口加载 UI。
+ * 关闭窗口时结束子进程并清理临时目录。
  *
- * 用法：veglia-<end>-gui [--backend PATH] [--url URL] [--title T] [--width W] [--height H] [-- 后端参数...]
- *   或通过环境变量 VEGLIA_BACKEND / VEGLIA_URL / VEGLIA_GUI=0
+ * 平台约定：
+ *   macOS / Linux：本程序是图形化程序（.app / AppImage），无窗口参数时默认 GUI；
+ *                  --no-webui 透传给后端并直接无头运行。
+ *   Windows：单 exe 二合一（后端以尾部附加方式嵌入，运行时释放到临时目录）。
+ *            双击（无控制台）→ GUI；控制台启动 → 命令行语义（默认 WebUI，--no-webui 关闭，
+ *            --gui 强制打开图形窗口）。
+ *
+ * 用法：veglia-<end>-gui [--backend PATH] [--url URL] [--title T] [--width W] [--height H]
+ *                        [--no-webui] [--gui] [-- 后端参数...]
  */
+#define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <signal.h>
 #include <errno.h>
+#include <sys/stat.h>
 #ifdef _WIN32
 #include <windows.h>
 #include <process.h>
+#include <direct.h>
+#define chdir _chdir
 #else
 #include <unistd.h>
 #include <sys/wait.h>
-#include <sys/stat.h>
+#include <dirent.h>
 #endif
 
 #include "webview/webview.h"
 
 static char g_backend[1024];
 static char g_url[1024] = "http://127.0.0.1:3881/";
+static char g_temp[1024];
+static char g_exe_dir[1024];
+static char g_end[32] = "publisher";
+static int g_embedded = 0;
+
+static const char EMBED_MAGIC[16] = "VEGLIAEMBEDDED!";
+
+/* ---------- 临时目录与清理 ---------- */
+static void mkdir_p(const char *path) {
+#ifdef _WIN32
+  CreateDirectoryA(path, NULL);
+#else
+  mkdir(path, 0700);
+#endif
+}
+
+static void join_path(char *out, size_t n, const char *a, const char *b) {
+  snprintf(out, n, "%s%c%s", a,
+#ifdef _WIN32
+           '\\',
+#else
+           '/',
+#endif
+           b);
+}
+
+static int make_temp_dir(void) {
+#ifdef _WIN32
+  char base[MAX_PATH];
+  DWORD n = GetTempPathA(sizeof base, base);
+  if (n == 0 || n >= sizeof base) snprintf(base, sizeof base, "C:\\Temp\\");
+  snprintf(g_temp, sizeof g_temp, "%sveglia-%lu", base, (unsigned long) GetCurrentProcessId());
+  mkdir_p(g_temp);
+#else
+  const char *t = getenv("TMPDIR");
+  if (!t || !*t) t = "/tmp";
+  snprintf(g_temp, sizeof g_temp, "%s/veglia-XXXXXX", t);
+  if (!mkdtemp(g_temp)) return -1;
+#endif
+  char sub[1200];
+  const char *names[] = {"webkit", "cache", "data", "config", "home", "run"};
+  for (int i = 0; i < 6; i++) {
+    join_path(sub, sizeof sub, g_temp, names[i]);
+    mkdir_p(sub);
+  }
+  return 0;
+}
+
+#ifndef _WIN32
+static int remove_tree(const char *path) {
+  DIR *d = opendir(path);
+  if (!d) {
+    return unlink(path) == 0 ? 0 : -1;
+  }
+  struct dirent *e;
+  int rc = 0;
+  while ((e = readdir(d))) {
+    if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+    char p[1400];
+    join_path(p, sizeof p, path, e->d_name);
+    struct stat st;
+    if (lstat(p, &st) == 0 && S_ISDIR(st.st_mode)) remove_tree(p);
+    else unlink(p);
+  }
+  closedir(d);
+  if (rmdir(path) != 0) rc = -1;
+  return rc;
+}
+#else
+static int remove_tree(const char *path) {
+  char pat[1400];
+  join_path(pat, sizeof pat, path, "*");
+  WIN32_FIND_DATAA fd;
+  HANDLE h = FindFirstFileA(pat, &fd);
+  if (h != INVALID_HANDLE_VALUE) {
+    do {
+      if (!strcmp(fd.cFileName, ".") || !strcmp(fd.cFileName, "..")) continue;
+      char p[1400];
+      join_path(p, sizeof p, path, fd.cFileName);
+      if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) remove_tree(p);
+      else DeleteFileA(p);
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+  }
+  if (!RemoveDirectoryA(path)) {
+    SetFileAttributesA(path, FILE_ATTRIBUTE_NORMAL);
+    RemoveDirectoryA(path);
+  }
+  return 0;
+}
+#endif
+
+static void cleanup_temp(void) {
+  if (!g_temp[0]) return;
+#ifdef _WIN32
+  for (int i = 0; i < 25; i++) {
+    if (remove_tree(g_temp) == 0) break;
+    Sleep(120);
+  }
+  if (GetFileAttributesA(g_temp) != INVALID_FILE_ATTRIBUTES) {
+    /* WebView2 子进程可能尚未释放句柄：交给隐藏的 cmd 延迟清理 */
+    char cmd[1500];
+    snprintf(cmd, sizeof cmd,
+             "cmd.exe /c timeout /t 2 /nobreak >nul & rmdir /s /q \"%s\"", g_temp);
+    STARTUPINFOA si;
+    ZeroMemory(&si, sizeof si);
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi;
+    if (CreateProcessA(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+      CloseHandle(pi.hProcess);
+      CloseHandle(pi.hThread);
+    }
+  }
+#else
+  remove_tree(g_temp);
+#endif
+  g_temp[0] = 0;
+}
+
+/* 把 HOME / XDG / WebView 数据重定向到临时目录，避免在系统里留下文件 */
+static void redirect_user_dirs(void) {
+  char p[1300];
+#define SETENV(k, sub) do { join_path(p, sizeof p, g_temp, sub); \
+  setenv(k, p, 1); } while (0)
+  SETENV("HOME", "home");
+#ifdef __APPLE__
+  SETENV("CFFIXED_USER_HOME", "home");
+#endif
+  SETENV("XDG_CACHE_HOME", "cache");
+  SETENV("XDG_DATA_HOME", "data");
+  SETENV("XDG_CONFIG_HOME", "config");
+  SETENV("XDG_RUNTIME_DIR", "run");
+  SETENV("VEGLIA_WEBVIEW_DATA_DIR", "webkit");
+  SETENV("VEGLIA_GUI_DATA_DIR", "data");
+#undef SETENV
+}
+
+/* ---------- 自身路径 / 嵌入后端 ---------- */
+static void self_path(char *out, size_t n) {
+#ifdef _WIN32
+  GetModuleFileNameA(NULL, out, (DWORD) n);
+#elif defined(__APPLE__)
+  { extern int _NSGetExecutablePath(char *, unsigned *); unsigned sz = (unsigned) n; _NSGetExecutablePath(out, &sz); }
+#else
+  ssize_t k = readlink("/proc/self/exe", out, n - 1);
+  if (k > 0) out[k] = 0; else out[0] = 0;
+#endif
+}
+
+static void path_dirname(const char *path, char *dir, size_t n) {
+  const char *slash = strrchr(path, '/');
+  const char *bslash = strrchr(path, '\\');
+  if (!slash || (bslash && bslash > slash)) slash = bslash;
+  if (!slash) { snprintf(dir, n, "."); return; }
+  size_t len = (size_t) (slash - path);
+  if (len >= n) len = n - 1;
+  memcpy(dir, path, len);
+  dir[len] = 0;
+  if (!dir[0]) snprintf(dir, n, "/");
+}
+
+static void detect_end(const char *path) {
+  if (strstr(path, "publisher")) snprintf(g_end, sizeof g_end, "publisher");
+  else if (strstr(path, "analyzer")) snprintf(g_end, sizeof g_end, "analyzer");
+  else if (strstr(path, "subscriber")) snprintf(g_end, sizeof g_end, "subscriber");
+}
+
+static int default_port(const char *end) {
+  if (!strcmp(end, "analyzer")) return 3882;
+  if (!strcmp(end, "subscriber")) return 3883;
+  return 3881;
+}
+
+/* Windows 单 exe：读取自身尾部 [backend][uint64 len][16-byte magic] */
+static int extract_embedded_backend(const char *self, const char *out) {
+  FILE *f = fopen(self, "rb");
+  if (!f) return -1;
+  if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return -1; }
+  long size = ftell(f);
+  if (size < 24) { fclose(f); return -1; }
+  unsigned char footer[24];
+  if (fseek(f, size - 24, SEEK_SET) != 0) { fclose(f); return -1; }
+  if (fread(footer, 1, 24, f) != 24) { fclose(f); return -1; }
+  if (memcmp(footer, EMBED_MAGIC, 16) != 0) { fclose(f); return -1; }
+  unsigned long long blen = 0;
+  for (int i = 0; i < 8; i++) blen |= ((unsigned long long) footer[16 + i]) << (8 * i);
+  if (blen == 0 || blen > (unsigned long long) (size - 24)) { fclose(f); return -1; }
+  long start = (long) (size - 24 - (long) blen);
+  if (fseek(f, start, SEEK_SET) != 0) { fclose(f); return -1; }
+  FILE *o = fopen(out, "wb");
+  if (!o) { fclose(f); return -1; }
+  char buf[65536];
+  unsigned long long left = blen;
+  while (left > 0) {
+    size_t want = left > sizeof buf ? sizeof buf : (size_t) left;
+    size_t got = fread(buf, 1, want, f);
+    if (got == 0) break;
+    fwrite(buf, 1, got, o);
+    left -= got;
+  }
+  fclose(o);
+  fclose(f);
+  return left == 0 ? 0 : -1;
+}
 
 /* ---------- 进程管理 ---------- */
 #ifdef _WIN32
@@ -36,14 +254,22 @@ static int spawn_backend(const char *exe, char *const extra[], int nextra) {
     strncat(cmd, " ", sizeof(cmd) - strlen(cmd) - 1);
     strncat(cmd, extra[i], sizeof(cmd) - strlen(cmd) - 1);
   }
-  STARTUPINFOA si; ZeroMemory(&si, sizeof si); si.cb = sizeof si;
+  STARTUPINFOA si;
+  ZeroMemory(&si, sizeof si);
+  si.cb = sizeof si;
   ZeroMemory(&g_proc, sizeof g_proc);
-  if (!CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &g_proc)) return -1;
+  if (!CreateProcessA(NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &g_proc)) return -1;
   g_spawned = 1;
   return 0;
 }
 static void kill_backend(void) {
-  if (g_spawned) { TerminateProcess(g_proc.hProcess, 0); CloseHandle(g_proc.hProcess); CloseHandle(g_proc.hThread); g_spawned = 0; }
+  if (g_spawned) {
+    TerminateProcess(g_proc.hProcess, 0);
+    WaitForSingleObject(g_proc.hProcess, 2000);
+    CloseHandle(g_proc.hProcess);
+    CloseHandle(g_proc.hThread);
+    g_spawned = 0;
+  }
 }
 #else
 static pid_t g_pid = -1;
@@ -51,7 +277,8 @@ static int spawn_backend(const char *exe, char *const extra[], int nextra) {
   g_pid = fork();
   if (g_pid < 0) return -1;
   if (g_pid == 0) {
-    char *args[64]; int n = 0;
+    char *args[64];
+    int n = 0;
     args[n++] = (char *) exe;
     for (int i = 0; i < nextra && n < 62; i++) args[n++] = extra[i];
     args[n] = NULL;
@@ -62,22 +289,26 @@ static int spawn_backend(const char *exe, char *const extra[], int nextra) {
   return 0;
 }
 static void kill_backend(void) {
-  if (g_pid > 0) { kill(g_pid, SIGTERM); waitpid(g_pid, NULL, 0); g_pid = -1; }
+  if (g_pid > 0) {
+    kill(g_pid, SIGTERM);
+    waitpid(g_pid, NULL, 0);
+    g_pid = -1;
+  }
 }
 #endif
 
-/* 轮询 HTTP 就绪 */
+/* 轮询 HTTP 就绪（curl 在 macOS/Linux/Windows 10+ 均可用） */
 static int wait_ready(const char *url, int timeout_ms) {
-  char health[1100];
+  char health[1200];
   snprintf(health, sizeof health, "%sapi/health", url);
-  char cmd[1400];
+  char cmd[1500];
   for (int t = 0; t < timeout_ms; t += 100) {
 #ifdef _WIN32
     Sleep(100);
-    snprintf(cmd, sizeof cmd, "powershell -Command \"try{(Invoke-WebRequest -UseBasicParsing -TimeoutSec 1 %s).StatusCode}catch{exit 1}\" >/dev/null 2>&1", health);
+    snprintf(cmd, sizeof cmd, "curl -s -o NUL -m 1 \"%s\" >NUL 2>&1", health);
 #else
     usleep(100 * 1000);
-    snprintf(cmd, sizeof cmd, "curl -s -o /dev/null -m 1 %s", health);
+    snprintf(cmd, sizeof cmd, "curl -s -o /dev/null -m 1 '%s' >/dev/null 2>&1", health);
 #endif
     if (system(cmd) == 0) return 0;
   }
@@ -88,10 +319,53 @@ static void open_in_browser(const char *url) {
 #ifdef _WIN32
   ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL);
 #elif defined(__APPLE__)
-  char c[1100]; snprintf(c, sizeof c, "open '%s' >/dev/null 2>&1 &", url); system(c);
+  char c[1200];
+  snprintf(c, sizeof c, "open '%s' >/dev/null 2>&1 &", url);
+  system(c);
 #else
-  char c[1100]; snprintf(c, sizeof c, "xdg-open '%s' >/dev/null 2>&1 &", url); system(c);
+  char c[1200];
+  snprintf(c, sizeof c, "xdg-open '%s' >/dev/null 2>&1 &", url);
+  system(c);
 #endif
+}
+
+/* 在 GUI 模式下运行后端：无头后端 + 可选分析端数据目录 */
+static int spawn_gui_backend(char *const passthru[], int npass) {
+  char *args[80];
+  int n = 0;
+  for (int i = 0; i < npass && n < 70; i++) args[n++] = passthru[i];
+  args[n++] = (char *) "--no-webui";
+  static char data_arg[1300];
+  static char data_flag[32] = "--data-dir";
+  if (!strcmp(g_end, "analyzer")) {
+    join_path(data_arg, sizeof data_arg, g_temp, "data");
+    args[n++] = data_flag;
+    args[n++] = data_arg;
+  }
+  args[n] = NULL;
+  return spawn_backend(g_backend, args, n);
+}
+
+static void prepare_runtime_dir(void) {
+  char self[1024];
+  self_path(self, sizeof self);
+  path_dirname(self, g_exe_dir, sizeof g_exe_dir);
+  detect_end(self);
+  if (strcmp(g_end, "publisher") && strcmp(g_end, "analyzer") && strcmp(g_end, "subscriber"))
+    detect_end(g_exe_dir);
+
+  const char *rt = getenv("VEGLIA_RUNTIME_DIR");
+#ifdef __APPLE__
+  /* .app：工作目录切到 Contents/Resources（web/examples 所在处） */
+  char res[1200];
+  snprintf(res, sizeof res, "%s/../Resources", g_exe_dir);
+  struct stat st;
+  if (!rt || !*rt) {
+    if (stat(res, &st) == 0 && S_ISDIR(st.st_mode)) rt = res;
+  }
+#endif
+  if (!rt || !*rt) rt = g_exe_dir;
+  if (chdir(rt) != 0) { /* 保持原工作目录 */ }
 }
 
 int main(int argc, char **argv) {
@@ -100,11 +374,14 @@ int main(int argc, char **argv) {
   const char *url_env = getenv("VEGLIA_URL");
   if (url_env && *url_env) snprintf(g_url, sizeof g_url, "%s", url_env);
   int width = 1280, height = 860;
-  int gui_mode = -1;  /* -1 未指定；1 强制 GUI；0 强制无头 */
-  if (getenv("VEGLIA_GUI")) { if (!strcmp(getenv("VEGLIA_GUI"), "0")) gui_mode = 0; else gui_mode = 1; }
+  int no_webui = 0;
+  int force_gui = 0;
+  int env_no_webui = 0;
+  if (getenv("VEGLIA_WEBUI") && !strcmp(getenv("VEGLIA_WEBUI"), "0")) env_no_webui = 1;
+  if (getenv("VEGLIA_GUI") && !strcmp(getenv("VEGLIA_GUI"), "0")) env_no_webui = 1;
 
-  /* 后端参数（透传） */
-  char *passthru[64]; int npass = 0;
+  char *passthru[64];
+  int npass = 0;
   int dashdash = -1;
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--")) { dashdash = i + 1; break; }
@@ -113,94 +390,157 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "--title") && i + 1 < argc) title = argv[++i];
     else if (!strcmp(argv[i], "--width") && i + 1 < argc) width = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--height") && i + 1 < argc) height = atoi(argv[++i]);
-    else if (!strcmp(argv[i], "--no-gui")) gui_mode = 0;
-    else if (!strcmp(argv[i], "--gui")) gui_mode = 1;
+    else if (!strcmp(argv[i], "--no-webui") || !strcmp(argv[i], "--no-gui")) no_webui = 1;
+    else if (!strcmp(argv[i], "--gui")) force_gui = 1;
     else { if (npass < 60) passthru[npass++] = argv[i]; }
   }
   if (dashdash > 0) for (int i = dashdash; i < argc && npass < 60; i++) passthru[npass++] = argv[i];
 
+  if (make_temp_dir() != 0) {
+    fprintf(stderr, "[shell] 无法创建临时目录\n");
+    return 1;
+  }
+#ifndef _WIN32
+  redirect_user_dirs();
+#endif
+
+  char self[1024];
+  self_path(self, sizeof self);
+  path_dirname(self, g_exe_dir, sizeof g_exe_dir);
+  detect_end(self);
+
+  /* Windows 单 exe：若自身尾部嵌入了后端，释放到临时目录 */
+  static char embedded_backend[1300];
+  if (!backend || !*backend) {
+#ifdef _WIN32
+    char ext_path[1300];
+    join_path(ext_path, sizeof ext_path, g_temp, "veglia-backend.exe");
+    if (extract_embedded_backend(self, ext_path) == 0) {
+      backend = embedded_backend;
+      snprintf(embedded_backend, sizeof embedded_backend, "%s", ext_path);
+      g_embedded = 1;
+    }
+#endif
+  }
   if (!backend || !*backend) {
     /* 自动推断：同目录的 veglia-<end>（把本程序名末尾的 -shell/-gui 去掉） */
     static char guessed[1024];
+    const char *ends[] = {"publisher", "analyzer", "subscriber"};
+    for (int i = 0; i < 3 && !backend; i++) {
+      const char *suffixes[] = {"-server", ""};
+      for (int k = 0; k < 2 && !backend; k++) {
+        char cand[1200];
 #ifdef _WIN32
-    GetModuleFileNameA(NULL, guessed, sizeof guessed);
-#elif defined(__APPLE__)
-    { extern int _NSGetExecutablePath(char *, unsigned *); unsigned sz = sizeof guessed; _NSGetExecutablePath(guessed, &sz); }
+        snprintf(cand, sizeof cand, "%s\\veglia-%s%s.exe", g_exe_dir, ends[i], suffixes[k]);
+        if (GetFileAttributesA(cand) == INVALID_FILE_ATTRIBUTES) continue;
 #else
-    { ssize_t n = readlink("/proc/self/exe", guessed, sizeof guessed - 1); if (n > 0) guessed[n] = 0; }
+        snprintf(cand, sizeof cand, "%s/veglia-%s%s", g_exe_dir, ends[i], suffixes[k]);
+        struct stat st;
+        if (stat(cand, &st) != 0) continue;
 #endif
-    char *slash = strrchr(guessed, '/');
-    char *bslash = strrchr(guessed, '\\');
-    if (!slash || (bslash && bslash > slash)) slash = bslash;
-    if (slash) {
-      char dir[1024]; size_t dl = (size_t)(slash - guessed) + 1;
-      memcpy(dir, guessed, dl); dir[dl] = 0;
-      /* 优先 veglia-<end>-server（二合一后端），其次 veglia-<end>；跳过自身避免递归 */
-      const char *ends[] = {"publisher", "analyzer", "subscriber"};
-      for (int i = 0; i < 3 && !backend; i++) {
-        const char *suffixes[] = {"-server", ""};
-        for (int k = 0; k < 2 && !backend; k++) {
-          char cand[1100];
-#ifdef _WIN32
-          snprintf(cand, sizeof cand, "%sveglia-%s%s.exe", dir, ends[i], suffixes[k]);
-          if (GetFileAttributesA(cand) == INVALID_FILE_ATTRIBUTES) continue;
-#else
-          snprintf(cand, sizeof cand, "%sveglia-%s%s", dir, ends[i], suffixes[k]);
-          struct stat st; if (stat(cand, &st) != 0) continue;
-#endif
-          if (!strcmp(cand, guessed)) continue;  /* 自身，跳过 */
-          backend = cand;
-        }
+        if (!strcmp(cand, self)) continue;
+        snprintf(guessed, sizeof guessed, "%s", cand);
+        backend = guessed;
       }
     }
   }
-  if (!backend || !*backend) { fprintf(stderr, "[shell] 需要 --backend 或 VEGLIA_BACKEND\n"); return 2; }
+  if (!backend || !*backend) {
+    fprintf(stderr, "[shell] 需要 --backend 或 VEGLIA_BACKEND\n");
+    cleanup_temp();
+    return 2;
+  }
   snprintf(g_backend, sizeof g_backend, "%s", backend);
+  detect_end(g_backend);
+  if (!url_env || !*url_env) {
+    snprintf(g_url, sizeof g_url, "http://127.0.0.1:%d/", default_port(g_end));
+  }
 
-  /* 二合一启动决策：显式 --gui/--no-gui 优先；
-   * Windows 下“有无控制台”决定（双击无控制台→GUI 窗口；终端有控制台→无头）；
-   * 其他平台默认 GUI。终端里想强开桌面窗口：加 --gui。 */
+  prepare_runtime_dir();
+#ifndef _WIN32
+  redirect_user_dirs();
+#endif
+
+  /* 启动决策 */
   int want_gui;
-  if (gui_mode >= 0) {
-    want_gui = (gui_mode == 1);
-  } else {
 #ifdef _WIN32
-    want_gui = (GetConsoleWindow() == NULL);
+  if (force_gui) want_gui = 1;
+  else if (no_webui) want_gui = 0;
+  else if (GetConsoleWindow() == NULL) want_gui = 1; /* 双击 → 图形界面 */
+  else want_gui = 0;                                  /* 控制台 → 命令行语义 */
 #else
-    want_gui = 1;
+  if (no_webui) want_gui = 0;
+  else want_gui = 1;
+  (void) force_gui;
+  (void) env_no_webui;
 #endif
-  }
 
-  /* 无头：直接 exec 后端（透传参数） */
+  /* 无窗口：直接运行后端（透传参数；GUI 程序 --no-webui 时补上 --no-webui） */
   if (!want_gui) {
+    char *args[66];
+    int n = 0;
+    args[n++] = g_backend;
+    for (int i = 0; i < npass && n < 62; i++) args[n++] = passthru[i];
+#ifndef _WIN32
+    if (no_webui) args[n++] = (char *) "--no-webui";
+#endif
+    args[n] = NULL;
 #ifdef _WIN32
-    char cmd[4096]; snprintf(cmd, sizeof cmd, "\"%s\"", g_backend);
-    for (int i = 0; i < npass; i++) { strncat(cmd, " ", sizeof(cmd)-strlen(cmd)-1); strncat(cmd, passthru[i], sizeof(cmd)-strlen(cmd)-1); }
-    STARTUPINFOA si; ZeroMemory(&si, sizeof si); si.cb = sizeof si; PROCESS_INFORMATION pi;
-    if (!CreateProcessA(NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) return 1;
-    WaitForSingleObject(pi.hProcess, INFINITE); return 0;
+    char cmd[4096];
+    snprintf(cmd, sizeof cmd, "\"%s\"", g_backend);
+    for (int i = 1; i < n; i++) {
+      strncat(cmd, " ", sizeof(cmd) - strlen(cmd) - 1);
+      strncat(cmd, args[i], sizeof(cmd) - strlen(cmd) - 1);
+    }
+    STARTUPINFOA si;
+    ZeroMemory(&si, sizeof si);
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessA(NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
+      cleanup_temp();
+      return 1;
+    }
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 0;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    cleanup_temp();
+    return (int) code;
 #else
-    char *args[66]; int n = 0; args[n++] = (char *) g_backend;
-    for (int i = 0; i < npass && n < 64; i++) args[n++] = passthru[i];
-    args[n] = NULL; execv(g_backend, args); perror("execv"); return 1;
+    execv(g_backend, args);
+    perror("execv");
+    cleanup_temp();
+    return 1;
 #endif
   }
 
-  if (spawn_backend(g_backend, passthru, npass) != 0) { fprintf(stderr, "[shell] 无法启动后端 %s\n", g_backend); return 1; }
+  if (spawn_gui_backend(passthru, npass) != 0) {
+    fprintf(stderr, "[shell] 无法启动后端 %s\n", g_backend);
+    cleanup_temp();
+    return 1;
+  }
   if (wait_ready(g_url, 20000) != 0) {
     fprintf(stderr, "[shell] 后端未就绪，改为用默认浏览器打开\n");
     open_in_browser(g_url);
     kill_backend();
+    cleanup_temp();
     return 1;
   }
 
   webview_t w = webview_create(0, NULL);
-  if (!w) { fprintf(stderr, "[shell] webview 创建失败，改用默认浏览器\n"); open_in_browser(g_url); kill_backend(); return 0; }
+  if (!w) {
+    fprintf(stderr, "[shell] webview 创建失败，改用默认浏览器\n");
+    open_in_browser(g_url);
+    kill_backend();
+    cleanup_temp();
+    return 0;
+  }
   webview_set_title(w, title);
   webview_set_size(w, width, height, WEBVIEW_HINT_NONE);
   webview_navigate(w, g_url);
   webview_run(w);
   webview_destroy(w);
   kill_backend();
+  cleanup_temp();
   return 0;
 }

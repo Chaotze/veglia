@@ -27,9 +27,9 @@ def main() -> int:
     ap.add_argument("--data-dir", help="数据目录（DATA_DIR）")
     ap.add_argument("--web-root", help="Web 静态资源目录（默认包内 web/）")
     g = ap.add_mutually_exclusive_group()
-    g.add_argument("--gui", dest="gui", action="store_true", help="启动后自动打开浏览器（桌面版默认）")
-    g.add_argument("--no-gui", dest="gui", action="store_false", help="不自动打开浏览器（无头/服务端）")
-    ap.set_defaults(gui=None)
+    g.add_argument("--gui", dest="webui", action="store_true", help="启动后自动打开浏览器（默认）")
+    g.add_argument("--no-webui", "--no-gui", dest="webui", action="store_false", help="不自动打开浏览器（无头/服务端）")
+    ap.set_defaults(webui=None)
     args = ap.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -81,12 +81,12 @@ def main() -> int:
         await store.flush(force=True)
         store.close()
 
-    # GUI 套壳：桌面版默认在服务就绪后打开默认浏览器；--no-gui / VEGLIA_GUI=0 关闭
+    # 默认在服务就绪后打开默认浏览器；--no-webui / VEGLIA_WEBUI=0（兼容 VEGLIA_GUI=0）关闭
     import os as _os
-    gui = args.gui
-    if gui is None:
-        env = _os.environ.get("VEGLIA_GUI", "1").strip().lower()
-        gui = env not in ("0", "false", "no", "off")
+    webui = args.webui
+    if webui is None:
+        env = (_os.environ.get("VEGLIA_WEBUI") or _os.environ.get("VEGLIA_GUI") or "1").strip().lower()
+        webui = env not in ("0", "false", "no", "off")
 
     def _open_ui() -> None:
         import time, webbrowser
@@ -105,7 +105,7 @@ def main() -> int:
         except Exception as exc:
             logging.getLogger("veglia.analyzer").warning("[gui] 打开浏览器失败：%s", exc)
 
-    if gui:
+    if webui:
         import threading
         threading.Thread(target=_open_ui, daemon=True).start()
 

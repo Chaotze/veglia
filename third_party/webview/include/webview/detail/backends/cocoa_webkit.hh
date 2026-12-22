@@ -449,6 +449,15 @@ private:
 
     auto config{objc::autorelease(WKWebViewConfiguration_new())};
 
+    // Veglia: use an ephemeral data store so the app leaves no caches/website
+    // data under ~/Library.
+    if (auto store_class = objc::get_class("WKWebsiteDataStore")) {
+      auto store = objc::msg_send<id>(
+          store_class, objc::selector("nonPersistentDataStore"));
+      objc::msg_send<void>(config, objc::selector("setWebsiteDataStore:"),
+                           store);
+    }
+
     m_manager = WKWebViewConfiguration_get_userContentController(config);
 
     auto preferences = WKWebViewConfiguration_get_preferences(config);

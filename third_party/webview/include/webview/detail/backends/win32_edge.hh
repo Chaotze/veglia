@@ -728,17 +728,22 @@ private:
     std::atomic_flag flag = ATOMIC_FLAG_INIT;
     flag.test_and_set();
 
-    wchar_t currentExePath[MAX_PATH];
-    GetModuleFileNameW(nullptr, currentExePath, MAX_PATH);
-    wchar_t *currentExeName = PathFindFileNameW(currentExePath);
-
-    wchar_t dataPath[MAX_PATH];
-    if (!SUCCEEDED(
-            SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, dataPath))) {
-      return error_info{WEBVIEW_ERROR_UNSPECIFIED, "SHGetFolderPathW failed"};
-    }
     wchar_t userDataFolder[MAX_PATH];
-    PathCombineW(userDataFolder, dataPath, currentExeName);
+    // Veglia: allow the host to redirect WebView2 data to a temp directory.
+    DWORD envLen = GetEnvironmentVariableW(L"VEGLIA_WEBVIEW_DATA_DIR",
+                                           userDataFolder, MAX_PATH);
+    if (envLen == 0 || envLen >= MAX_PATH) {
+      wchar_t currentExePath[MAX_PATH];
+      GetModuleFileNameW(nullptr, currentExePath, MAX_PATH);
+      wchar_t *currentExeName = PathFindFileNameW(currentExePath);
+
+      wchar_t dataPath[MAX_PATH];
+      if (!SUCCEEDED(
+              SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, dataPath))) {
+        return error_info{WEBVIEW_ERROR_UNSPECIFIED, "SHGetFolderPathW failed"};
+      }
+      PathCombineW(userDataFolder, dataPath, currentExeName);
+    }
 
     m_com_handler = new webview2_com_handler(
         wnd, cb,

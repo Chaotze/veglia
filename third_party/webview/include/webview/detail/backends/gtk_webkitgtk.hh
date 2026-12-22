@@ -288,8 +288,15 @@ private:
                        G_CALLBACK(on_window_destroy), this);
     }
     webkit_dmabuf::apply_webkit_dmabuf_workaround();
-    // Initialize webview widget
+    // Initialize webview widget (Veglia: ephemeral context avoids writing
+    // website data/caches to ~/.local/share or ~/.cache).
+#if GTK_MAJOR_VERSION < 4
+    WebKitWebContext *ctx = webkit_web_context_new_ephemeral();
+    m_webview = webkit_web_view_new_with_context(ctx);
+    g_object_unref(ctx);
+#else
     m_webview = webkit_web_view_new();
+#endif
     g_object_ref_sink(m_webview);
     WebKitUserContentManager *manager = m_user_content_manager =
         webkit_web_view_get_user_content_manager(WEBKIT_WEB_VIEW(m_webview));
