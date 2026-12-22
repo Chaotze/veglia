@@ -334,12 +334,30 @@ build_shell_linux() { # <arch amd64|aarch64> <outfile>
   " /out/shell "$out" || return 1
 }
 
-build_winres() { # <arch amd64|aarch64> <out.o>
-  local a="$1" out="$2"
+build_winres() { # <arch amd64|aarch64> <out.o> [<end>]
+  local a="$1" out="$2" e="${3:-}"
   local ico; ico="$(npath "$SHARED/assets/icons/veglia.ico")"
   [ -s "$SHARED/assets/icons/veglia.ico" ] || return 1
   local rc="$out.rc"
-  printf '1 ICON "%s"\n' "$ico" > "$rc"
+  local ver4; ver4="$(printf '%s' "$VERSION" | awk -F. '{printf "%d,%d,%d,%d", $1+0, $2+0, $3+0, $4+0}')"
+  local desc="Veglia"; local iname="veglia"
+  if [ -n "$e" ]; then
+    desc="$(guititle "$e")"
+    iname="veglia-$e"
+  fi
+  {
+    printf '1 ICON "%s"\n' "$ico"
+    printf '1 VERSIONINFO\nFILEVERSION %s\nPRODUCTVERSION %s\nFILEOS 0x40004\nFILETYPE 0x1\nBEGIN\n' "$ver4" "$ver4"
+    printf '  BLOCK "StringFileInfo"\n  BEGIN\n    BLOCK "040904b0"\n    BEGIN\n'
+    printf '      VALUE "CompanyName", "cn.chaotze"\n'
+    printf '      VALUE "FileDescription", "%s"\n' "$desc"
+    printf '      VALUE "FileVersion", "%s"\n' "$VERSION"
+    printf '      VALUE "InternalName", "%s"\n' "$iname"
+    printf '      VALUE "OriginalFilename", "%s.exe"\n' "$iname"
+    printf '      VALUE "ProductName", "%s"\n' "$desc"
+    printf '      VALUE "ProductVersion", "%s"\n' "$VERSION"
+    printf '    END\n  END\n  BLOCK "VarFileInfo"\n  BEGIN\n    VALUE "Translation", 0x409, 1200\n  END\nEND\n'
+  } > "$rc"
   zig rc "$(npath "$rc")" "$(npath "$out")" >/dev/null 2>&1 || { rm -f "$rc"; return 1; }
   rm -f "$rc"
   if [ "$a" = aarch64 ]; then
@@ -358,14 +376,14 @@ PY
   return 0
 }
 
-build_shell_windows() { # <arch amd64|aarch64> <outfile>
-  local a="$1" out="$2"
+build_shell_windows() { # <arch amd64|aarch64> <outfile> [<end>]
+  local a="$1" out="$2" e="${3:-}"
   have zig || return 1
   ensure_webview2_sdk || return 1
   local tgt="x86_64-windows-gnu"; [ "$a" = aarch64 ] && tgt="aarch64-windows-gnu"
   local libarch="x64"; [ "$a" = aarch64 ] && libarch="arm64"
   local sdk="$ROOT/.cache/webview2"
-  build_winres "$a" "$out.res.o" || return 1
+  build_winres "$a" "$out.res.o" "$e" || return 1
   zig c++ -target "$tgt" -std=c++17 -O2 -DWEBVIEW_STATIC -I"$THIRD/webview/include" \
     -I"$sdk/build/native/include" -I"$sdk/shim" -c "$THIRD/webview/src/webview.cc" -o "$out.wv.o" 2>/dev/null || return 1
   zig cc -target "$tgt" -O2 -I"$THIRD/webview/include" -c "$DESK/shell.c" -o "$out.sh.o" 2>/dev/null || return 1
@@ -549,7 +567,7 @@ for e in "${SELECTED[@]}"; do
           fi ;;
         windows)
           launcher="$bstage/veglia-$e-launcher.exe"
-          if build_shell_windows "$a" "$launcher" && pkg_windows_zip "$e" "$a" "$launcher" "$backend"; then
+          if build_shell_windows "$a" "$launcher" "$e" && pkg_windows_zip "$e" "$a" "$launcher" "$backend"; then
             BUILT=$((BUILT+1))
           else
             warn "$e windows ${a}：单文件启动器构建失败，跳过"; SKIPLIST+=("$e-windows-$a"); SKIPPED=$((SKIPPED+1))
