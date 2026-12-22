@@ -468,14 +468,19 @@ pkg_linux_appimage() { # <end> <arch> <backend> <shell>
   [ "$e" = publisher ] && cp -R "$EX" "$appdir/examples"
   cp "$SHARED/assets/icons/veglia-icon-256.png" "$appdir/veglia-$e.png"
   cp "$appdir/veglia-$e.png" "$appdir/.DirIcon"
-  cat > "$appdir/veglia-$e.desktop" <<DESKTOP
+  cat > "$appdir/cn.chaotze.veglia.$e.desktop" <<DESKTOP
 [Desktop Entry]
+Type=Application
 Name=$(guititle "$e")
+Name[en]=Veglia $e
+Comment=$(enddesc "$e")
 Exec=veglia-$e-gui
 Icon=veglia-$e
-Type=Application
 Categories=Utility;
 Terminal=false
+StartupWMClass=veglia-$e-gui
+X-AppImage-Name=Veglia $e
+X-AppImage-Version=$VERSION
 DESKTOP
   cat > "$appdir/AppRun" <<APPRUN
 #!/bin/sh
