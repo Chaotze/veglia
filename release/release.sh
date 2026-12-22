@@ -79,7 +79,7 @@ PYTHON=""
 for _py in python3 python; do have "$_py" && { PYTHON="$_py"; break; }; done
 # 原生 Windows 工具不认 MSYS 风格路径（/d/...），统一经 cygpath 转换
 npath() {
-  if [ "$HOST_OS" = windows ] && have cygpath; then cygpath -w "$1"; else printf '%s' "$1"; fi
+  if [ "$HOST_OS" = windows ] && have cygpath; then cygpath -m "$1"; else printf '%s' "$1"; fi
 }
 
 # 各端 UI 源目录（仅构建期用于生成内嵌资源）/ 端口 / 显示名
@@ -197,8 +197,8 @@ build_pub_backend() { # <plat> <arch> <outfile>
       local tgt="x86_64-windows-gnu"; [ "$a" = aarch64 ] && tgt="aarch64-windows-gnu"
       have zig || return 1
       ( cd "$ROOT" && zig cc -target "$tgt" -O2 -std=gnu11 -D_GNU_SOURCE -DVEGLIA_VERSION=\"$VERSION\" \
-          -Ithird_party/mongoose -Ipublisher/src publisher/src/*.c third_party/mongoose/mongoose.c "$webc" \
-          -o "$out" -lpthread -lm -lws2_32 -static ) || return 1 ;;
+          -Ithird_party/mongoose -Ipublisher/src publisher/src/*.c third_party/mongoose/mongoose.c "$(npath "$webc")" \
+          -o "$(npath "$out")" -lpthread -lm -lws2_32 -static ) || return 1 ;;
     linux)
       if have zig; then
         local tgt="x86_64-linux-musl"; [ "$a" = aarch64 ] && tgt="aarch64-linux-musl"
@@ -209,7 +209,7 @@ build_pub_backend() { # <plat> <arch> <outfile>
         local plat="linux/amd64"; [ "$a" = aarch64 ] && plat="linux/arm64"
         local img; img="$(linux_image "$plat")" || return 1
         docker_build "$plat" "$img" \
-          "make -C publisher BUILD=build-linux clean >/dev/null && make -C publisher BUILD=build-linux >/dev/null && cp publisher/build-linux/publisher /out/bin" \
+          "mkdir -p /out && make -C publisher BUILD=build-linux clean >/dev/null && make -C publisher BUILD=build-linux >/dev/null && cp publisher/build-linux/publisher /out/bin" \
           /out/bin "$out" || return 1
       fi ;;
   esac
@@ -228,7 +228,9 @@ pyi_args() { # <sep :|;> [<root prefix>]
 
 build_ana_backend() { # <plat> <arch> <outdir>
   local p="$1" a="$2" out="$3"
-  have uv || { warn "analyzer: 未找到 uv"; return 1; }
+  if [ "$p" != linux ]; then
+    have uv || { warn "analyzer: 未找到 uv"; return 1; }
+  fi
   case "$p" in
     darwin)
       local want_arch="x86_64"; [ "$a" = aarch64 ] && want_arch="arm64"
@@ -421,14 +423,15 @@ build_shell_windows() { # <arch x86_64|aarch64> <outfile> [<end>]
   local tgt="x86_64-windows-gnu"; [ "$a" = aarch64 ] && tgt="aarch64-windows-gnu"
   local libarch="x64"; [ "$a" = aarch64 ] && libarch="arm64"
   local sdk="$ROOT/.cache/webview2"
+  local out_n; out_n="$(npath "$out")"
   build_winres "$a" "$out.res.o" "$e" || return 1
-  zig c++ -target "$tgt" -std=c++17 -O2 -DWEBVIEW_STATIC -I"$THIRD/webview/include" \
-    -I"$sdk/build/native/include" -I"$sdk/shim" -c "$THIRD/webview/src/webview.cc" -o "$out.wv.o" 2>/dev/null || return 1
-  zig cc -target "$tgt" -O2 -I"$THIRD/webview/include" -c "$DESK/shell.c" -o "$out.sh.o" 2>/dev/null || return 1
-  zig c++ -target "$tgt" -o "$out" "$out.sh.o" "$out.wv.o" "$out.res.o" \
-    "$sdk/build/native/$libarch/WebView2LoaderStatic.lib" \
-    -lole32 -lshell32 -ladvapi32 -luser32 -lgdi32 -loleaut32 -luuid -lversion -lshlwapi -lws2_32 -static 2>/dev/null || return 1
-  rm -f "$out.wv.o" "$out.sh.o" "$out.res.o"
+  zig c++ -target "$tgt" -std=c++17 -O2 -DWEBVIEW_STATIC -I"$(npath "$THIRD/webview/include")" \
+    -I"$(npath "$sdk/build/native/include")" -I"$(npath "$sdk/shim")" -c "$(npath "$THIRD/webview/src/webview.cc")" -o "$out_n.wv.o" || return 1
+  zig cc -target "$tgt" -O2 -I"$(npath "$THIRD/webview/include")" -c "$(npath "$DESK/shell.c")" -o "$out_n.sh.o" || return 1
+  zig c++ -target "$tgt" -o "$out_n" "$out_n.sh.o" "$out_n.wv.o" "$out_n.res.o" \
+    "$(npath "$sdk/build/native/$libarch/WebView2LoaderStatic.lib")" \
+    -lole32 -lshell32 -ladvapi32 -luser32 -lgdi32 -loleaut32 -luuid -lversion -lshlwapi -lws2_32 -static || return 1
+  rm -f "$out_n.wv.o" "$out_n.sh.o" "$out_n.res.o"
   return 0
 }
 
@@ -598,8 +601,9 @@ for e in "${SELECTED[@]}"; do
       ext=""; [ "$p" = windows ] && ext=".exe"
       bstage="$STAGE_ROOT/.backend-$e-$p-$a"
       mkdir -p "$bstage"
-      backend="$bstage/veglia-$e$ext"
-      backend_build "$e" "$p" "$a" "$backend" 2>/dev/null
+      if [ "$e" = analyzer ]; then backend="$bstage/veglia-$e"; else backend="$bstage/veglia-$e$ext"; fi
+      blog="$bstage/build.log"
+      backend_build "$e" "$p" "$a" "$backend" >"$blog" 2>&1
       if [ "$e" = analyzer ]; then
         [ -d "$backend" ] && [ -s "$backend/veglia-analyzer$ext" ] || backend=""
       else
@@ -607,6 +611,7 @@ for e in "${SELECTED[@]}"; do
       fi
       if [ -z "$backend" ]; then
         warn "$e $p $a 后端构建失败，跳过该端该平台该架构"
+        [ -s "$blog" ] && tail -15 "$blog" | sed 's/^/    | /'
         SKIPLIST+=("$e-$p-$a"); SKIPPED=$((SKIPPED+2))
         rm -rf "$bstage"; continue
       fi
@@ -629,10 +634,12 @@ for e in "${SELECTED[@]}"; do
           fi ;;
         windows)
           launcher="$bstage/veglia-$e-launcher.exe"
-          if build_shell_windows "$a" "$launcher" "$e" && pkg_windows_zip "$e" "$a" "$launcher" "$backend"; then
+          if build_shell_windows "$a" "$launcher" "$e" >"$blog" 2>&1 && pkg_windows_zip "$e" "$a" "$launcher" "$backend" >>"$blog" 2>&1; then
             BUILT=$((BUILT+1))
           else
-            warn "$e windows ${a}：单文件启动器构建失败，跳过"; SKIPLIST+=("$e-windows-$a"); SKIPPED=$((SKIPPED+1))
+            warn "$e windows ${a}：单文件启动器构建失败，跳过"
+            [ -s "$blog" ] && tail -15 "$blog" | sed 's/^/    | /'
+            SKIPLIST+=("$e-windows-$a"); SKIPPED=$((SKIPPED+1))
           fi ;;
       esac
       rm -rf "$bstage"
