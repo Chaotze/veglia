@@ -504,10 +504,21 @@ ensure_appimagetool() { # <arch x86_64|aarch64>
   if ! appimagetool_ok "$f" "$a"; then
     mkdir -p "$(dirname "$f")"
     have curl || return 1
-    rm -f "$f"
-    curl -fsSL --retry 3 --max-time 300 -o "$f" \
-      "https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-$apparch.AppImage" || { rm -f "$f"; return 1; }
-    chmod +x "$f"
+    local url="https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-$apparch.AppImage"
+    local want_len=""
+    want_len="$(curl -fsSLI --max-time 60 "$url" 2>/dev/null | awk 'tolower($1)=="content-length:"{v=$2} END{gsub(/\r/,"",v); print v}')"
+    local try
+    for try in 1 2 3; do
+      rm -f "$f"
+      curl -fsSL --retry 3 --max-time 600 -o "$f" "$url" || continue
+      chmod +x "$f"
+      appimagetool_ok "$f" "$a" || continue
+      if [ -n "$want_len" ]; then
+        local got; got="$(wc -c < "$f" | tr -d ' \n')"
+        [ "$got" = "$want_len" ] || continue
+      fi
+      break
+    done
   fi
   appimagetool_ok "$f" "$a" || { rm -f "$f"; return 1; }
   echo "$f"
@@ -561,6 +572,13 @@ APPRUN
     local cid
     cid="$(docker create --platform "$plat" -w /tmp "$img" bash -lc "set -e; command -v file >/dev/null || { apt-get update -qq >/dev/null && apt-get install -y -qq file >/dev/null; }; mkdir -p /tmp/AppDir /out; ARCH=$apparch APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool --no-appstream /tmp/AppDir /out/app.AppImage")" || { echo "[release] appimage docker create failed" >&2; return 1; }
     docker cp "$tool" "$cid":/tmp/appimagetool >/dev/null 2>&1 || { echo "[release] docker cp appimagetool failed" >&2; docker rm -f "$cid" >/dev/null; return 1; }
+    # 校验容器内 appimagetool 与目标容器架构一致（避免 Exec format error）
+    local host_magic; host_magic="$(od -An -tx1 -j18 -N2 "$tool" | tr -d ' \n')"
+    local want_magic="3e00"; [ "$a" = aarch64 ] && want_magic="b700"
+    if [ "$host_magic" != "$want_magic" ]; then
+      echo "[release] appimagetool arch mismatch ($host_magic != $want_magic)" >&2
+      docker rm -f "$cid" >/dev/null 2>&1; return 1
+    fi
     docker cp "$appdir/." "$cid":/tmp/AppDir >/dev/null 2>&1 || { echo "[release] docker cp AppDir failed" >&2; docker rm -f "$cid" >/dev/null; return 1; }
     local alog; alog="$(mktemp "${TMPDIR:-/tmp}/veglia-appimage.XXXXXX.log")"
     if docker start -a "$cid" >"$alog" 2>&1; then
