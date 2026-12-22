@@ -6,13 +6,13 @@ WORKDIR /src
 COPY shared/ shared/
 COPY scripts/ scripts/
 COPY subscriber/ subscriber/
-RUN VERSION="$(cat shared/VERSION)" && \
-    (command -v python3 >/dev/null 2>&1 || apk add --no-cache python3 >/dev/null) && \
+RUN apk add --no-cache bash python3 >/dev/null && \
+    VERSION="$(cat shared/VERSION)" && \
     bash scripts/sync-web.sh && \
     cd subscriber && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}" -o /out/subscriber .
 
 FROM alpine:3.21
-RUN adduser -D -u 1000 veglia && chown -R veglia /app
+RUN adduser -D -u 1000 veglia && mkdir -p /app && chown -R veglia /app
 WORKDIR /app
 COPY --from=build /out/subscriber .
 USER veglia
