@@ -60,8 +60,8 @@ func envCompat(name string) string {
 }
 
 // findConfig: $VEGLIA_<ENV_VAR> → 旧 $ENV_VAR → 本地路径候选
-func findConfig(envVar string, candidates ...string) string {
-	if p := envCompat(envVar); p != "" {
+func findConfig(envName string, candidates ...string) string {
+	if p := envCompat(envName); p != "" {
 		if _, err := os.Stat(p); err == nil {
 			return p
 		}
@@ -147,7 +147,7 @@ func LoadConfig(cli map[string]string) *Config {
 		filepath.Join("..", "config", "veglia.ini"), "/etc/veglia/veglia.ini"); p != "" {
 		files = append(files, p)
 	}
-	if p := findConfig("SUBSCRIBER_CONFIG", "subscriber.ini", filepath.Join("config", "subscriber.ini"),
+	if p := findConfig("VEGLIA_SUBSCRIBER_CONFIG", "subscriber.ini", filepath.Join("config", "subscriber.ini"),
 		filepath.Join("..", "config", "subscriber.ini")); p != "" {
 		files = append(files, p)
 	}
@@ -179,7 +179,7 @@ func LoadConfig(cli map[string]string) *Config {
 	}
 	for _, m := range [][3]string{
 		{"MQTT_HOST", "mqtt_host"}, {"MQTT_PORT", "mqtt_port"}, {"HTTP_HOST", "http_host"},
-		{"HTTP_PORT", "http_port"}, {"MQTT_CLIENT_ID", "client_id"}, {"VEGLIA_LOG_RING", "log_ring_n"},
+		{"HTTP_PORT", "http_port"}, {"MQTT_CLIENT_ID", "client_id"}, {"LOG_RING", "log_ring_n"},
 	} {
 		if v := envCompat(m[0]); v != "" {
 			c.set(m[1], v, "env")
