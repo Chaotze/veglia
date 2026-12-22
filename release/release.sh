@@ -489,17 +489,27 @@ pkg_darwin_dmg() { # <end> <arch> <backend> <shell>
 }
 
 # ---------------- 打包：Linux AppImage ----------------
+appimagetool_ok() { # <path> <arch x86_64|aarch64>
+  local f="$1" a="$2" want
+  [ -s "$f" ] || return 1
+  [ "$(od -An -tx1 -N4 "$f" 2>/dev/null | tr -d ' \n')" = "7f454c46" ] || return 1
+  want="3e00"; [ "$a" = aarch64 ] && want="b700"
+  [ "$(od -An -tx1 -j18 -N2 "$f" 2>/dev/null | tr -d ' \n')" = "$want" ] || return 1
+  return 0
+}
+
 ensure_appimagetool() { # <arch x86_64|aarch64>
   local a="$1" apparch="x86_64"; [ "$a" = aarch64 ] && apparch="aarch64"
   local f="$ROOT/.cache/appimagetool/appimagetool-$apparch.AppImage"
-  if [ ! -s "$f" ]; then
+  if ! appimagetool_ok "$f" "$a"; then
     mkdir -p "$(dirname "$f")"
     have curl || return 1
-    curl -sL --max-time 180 -o "$f" \
-      "https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-$apparch.AppImage" || return 1
+    rm -f "$f"
+    curl -fsSL --retry 3 --max-time 300 -o "$f" \
+      "https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-$apparch.AppImage" || { rm -f "$f"; return 1; }
     chmod +x "$f"
   fi
-  [ -s "$f" ] || return 1
+  appimagetool_ok "$f" "$a" || { rm -f "$f"; return 1; }
   echo "$f"
 }
 
