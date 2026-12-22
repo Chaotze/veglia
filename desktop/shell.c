@@ -39,6 +39,7 @@ static char g_temp[1024];
 static char g_exe_dir[1024];
 static char g_end[32] = "publisher";
 static int g_embedded = 0;
+static char g_runtime[1300];
 
 static const char EMBED_MAGIC[16] = "VEGLIAEMBEDDED!";
 
@@ -210,26 +211,15 @@ static int default_port(const char *end) {
   return 3881;
 }
 
-/* Windows 单 exe：读取自身尾部 [backend][uint64 len][16-byte magic] */
-static int extract_embedded_backend(const char *self, const char *out) {
-  FILE *f = fopen(self, "rb");
-  if (!f) return -1;
-  if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return -1; }
-  long size = ftell(f);
-  if (size < 24) { fclose(f); return -1; }
-  unsigned char footer[24];
-  if (fseek(f, size - 24, SEEK_SET) != 0) { fclose(f); return -1; }
-  if (fread(footer, 1, 24, f) != 24) { fclose(f); return -1; }
-  if (memcmp(footer, EMBED_MAGIC, 16) != 0) { fclose(f); return -1; }
-  unsigned long long blen = 0;
-  for (int i = 0; i < 8; i++) blen |= ((unsigned long long) footer[16 + i]) << (8 * i);
-  if (blen == 0 || blen > (unsigned long long) (size - 24)) { fclose(f); return -1; }
-  long start = (long) (size - 24 - (long) blen);
-  if (fseek(f, start, SEEK_SET) != 0) { fclose(f); return -1; }
+/* Windows 单 exe：尾部格式 [launcher][backend][resources][magic(16)][u64 backend_len][u64 resource_len] */
+static int read_exact(FILE *f, void *buf, size_t n) { return fread(buf, 1, n, f) == n ? 0 : -1; }
+
+static int extract_file_range(FILE *f, long offset, unsigned long long len, const char *out) {
+  if (fseek(f, offset, SEEK_SET) != 0) return -1;
   FILE *o = fopen(out, "wb");
-  if (!o) { fclose(f); return -1; }
+  if (!o) return -1;
   char buf[65536];
-  unsigned long long left = blen;
+  unsigned long long left = len;
   while (left > 0) {
     size_t want = left > sizeof buf ? sizeof buf : (size_t) left;
     size_t got = fread(buf, 1, want, f);
@@ -238,8 +228,88 @@ static int extract_embedded_backend(const char *self, const char *out) {
     left -= got;
   }
   fclose(o);
-  fclose(f);
   return left == 0 ? 0 : -1;
+}
+
+static int extract_resources(FILE *f, long offset, unsigned long long len, const char *dir) {
+  if (fseek(f, offset, SEEK_SET) != 0) return -1;
+  unsigned long long used = 0;
+  while (used + 4 <= len) {
+    unsigned char b4[4];
+    if (read_exact(f, b4, 4) != 0) return -1;
+    unsigned int name_len = (unsigned int) b4[0] | ((unsigned int) b4[1] << 8) |
+                            ((unsigned int) b4[2] << 16) | ((unsigned int) b4[3] << 24);
+    used += 4;
+    if (name_len == 0 || name_len > 1024 || used + name_len + 8 > len) return -1;
+    char name[1025];
+    if (read_exact(f, name, name_len) != 0) return -1;
+    name[name_len] = 0;
+    used += name_len;
+    unsigned char b8[8];
+    if (read_exact(f, b8, 8) != 0) return -1;
+    unsigned long long dlen = 0;
+    for (int i = 0; i < 8; i++) dlen |= ((unsigned long long) b8[i]) << (8 * i);
+    used += 8;
+    if (used + dlen > len) return -1;
+    char path[1600];
+    snprintf(path, sizeof path, "%s%c%s", dir,
+#ifdef _WIN32
+             '\\',
+#else
+             '/',
+#endif
+             name);
+    /* 逐级创建目录 */
+    for (char *q = path + strlen(dir) + 1; *q; q++) {
+      if (*q == '/' || *q == '\\') {
+        char saved = *q;
+        *q = 0;
+        mkdir_p(path);
+        *q = saved;
+      }
+    }
+    if (dlen > 0) {
+      FILE *o = fopen(path, "wb");
+      if (!o) return -1;
+      char buf[65536];
+      unsigned long long left = dlen;
+      while (left > 0) {
+        size_t want = left > sizeof buf ? sizeof buf : (size_t) left;
+        size_t got = fread(buf, 1, want, f);
+        if (got == 0) { fclose(o); return -1; }
+        fwrite(buf, 1, got, o);
+        left -= got;
+      }
+      fclose(o);
+    }
+    used += dlen;
+  }
+  return 0;
+}
+
+static int extract_embedded(const char *self, const char *backend_out, const char *rt_out) {
+  FILE *f = fopen(self, "rb");
+  if (!f) return -1;
+  if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return -1; }
+  long size = ftell(f);
+  if (size < 32) { fclose(f); return -1; }
+  unsigned char footer[32];
+  if (fseek(f, size - 32, SEEK_SET) != 0) { fclose(f); return -1; }
+  if (read_exact(f, footer, 32) != 0) { fclose(f); return -1; }
+  if (memcmp(footer, EMBED_MAGIC, 16) != 0) { fclose(f); return -1; }
+  unsigned long long blen = 0, rlen = 0;
+  for (int i = 0; i < 8; i++) blen |= ((unsigned long long) footer[16 + i]) << (8 * i);
+  for (int i = 0; i < 8; i++) rlen |= ((unsigned long long) footer[24 + i]) << (8 * i);
+  if (blen == 0 || blen + rlen > (unsigned long long) (size - 32)) { fclose(f); return -1; }
+  long rstart = (long) (size - 32 - (long) rlen);
+  long bstart = rstart - (long) blen;
+  int rc = extract_file_range(f, bstart, blen, backend_out);
+  if (rc == 0 && rlen > 0) {
+    mkdir_p(rt_out);
+    rc = extract_resources(f, rstart, rlen, rt_out);
+  }
+  fclose(f);
+  return rc;
 }
 
 /* ---------- 进程管理 ---------- */
@@ -252,7 +322,13 @@ static int spawn_backend(const char *exe, char *const extra[], int nextra) {
   snprintf(cmd, sizeof cmd, "\"%s\"", exe);
   for (int i = 0; i < nextra; i++) {
     strncat(cmd, " ", sizeof(cmd) - strlen(cmd) - 1);
-    strncat(cmd, extra[i], sizeof(cmd) - strlen(cmd) - 1);
+    if (strchr(extra[i], ' ') || strchr(extra[i], '\t')) {
+      strncat(cmd, "\"", sizeof(cmd) - strlen(cmd) - 1);
+      strncat(cmd, extra[i], sizeof(cmd) - strlen(cmd) - 1);
+      strncat(cmd, "\"", sizeof(cmd) - strlen(cmd) - 1);
+    } else {
+      strncat(cmd, extra[i], sizeof(cmd) - strlen(cmd) - 1);
+    }
   }
   STARTUPINFOA si;
   ZeroMemory(&si, sizeof si);
@@ -354,7 +430,7 @@ static void prepare_runtime_dir(void) {
   if (strcmp(g_end, "publisher") && strcmp(g_end, "analyzer") && strcmp(g_end, "subscriber"))
     detect_end(g_exe_dir);
 
-  const char *rt = getenv("VEGLIA_RUNTIME_DIR");
+  const char *rt = g_runtime[0] ? g_runtime : getenv("VEGLIA_RUNTIME_DIR");
 #ifdef __APPLE__
   /* .app：工作目录切到 Contents/Resources（web/examples 所在处） */
   char res[1200];
@@ -400,7 +476,13 @@ int main(int argc, char **argv) {
     fprintf(stderr, "[shell] 无法创建临时目录\n");
     return 1;
   }
-#ifndef _WIN32
+#ifdef _WIN32
+  {
+    char wv[1300];
+    join_path(wv, sizeof wv, g_temp, "webkit");
+    _putenv_s("VEGLIA_WEBVIEW_DATA_DIR", wv);
+  }
+#else
   redirect_user_dirs();
 #endif
 
@@ -413,11 +495,13 @@ int main(int argc, char **argv) {
   static char embedded_backend[1300];
   if (!backend || !*backend) {
 #ifdef _WIN32
-    char ext_path[1300];
+    char ext_path[1300], rt_path[1300];
     join_path(ext_path, sizeof ext_path, g_temp, "veglia-backend.exe");
-    if (extract_embedded_backend(self, ext_path) == 0) {
+    join_path(rt_path, sizeof rt_path, g_temp, "rt");
+    if (extract_embedded(self, ext_path, rt_path) == 0) {
       backend = embedded_backend;
       snprintf(embedded_backend, sizeof embedded_backend, "%s", ext_path);
+      snprintf(g_runtime, sizeof g_runtime, "%s", rt_path);
       g_embedded = 1;
     }
 #endif
@@ -480,16 +564,20 @@ int main(int argc, char **argv) {
     int n = 0;
     args[n++] = g_backend;
     for (int i = 0; i < npass && n < 62; i++) args[n++] = passthru[i];
-#ifndef _WIN32
     if (no_webui) args[n++] = (char *) "--no-webui";
-#endif
     args[n] = NULL;
 #ifdef _WIN32
     char cmd[4096];
     snprintf(cmd, sizeof cmd, "\"%s\"", g_backend);
     for (int i = 1; i < n; i++) {
       strncat(cmd, " ", sizeof(cmd) - strlen(cmd) - 1);
-      strncat(cmd, args[i], sizeof(cmd) - strlen(cmd) - 1);
+      if (strchr(args[i], ' ') || strchr(args[i], '\t')) {
+        strncat(cmd, "\"", sizeof(cmd) - strlen(cmd) - 1);
+        strncat(cmd, args[i], sizeof(cmd) - strlen(cmd) - 1);
+        strncat(cmd, "\"", sizeof(cmd) - strlen(cmd) - 1);
+      } else {
+        strncat(cmd, args[i], sizeof(cmd) - strlen(cmd) - 1);
+      }
     }
     STARTUPINFOA si;
     ZeroMemory(&si, sizeof si);
