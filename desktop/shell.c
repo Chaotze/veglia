@@ -45,10 +45,11 @@ static char g_url[1024] = "http://127.0.0.1:3881/";
 static char g_temp[1024];
 static char g_exe_dir[1024];
 static char g_end[32] = "publisher";
-static int g_embedded = 0;
 static char g_runtime[1300];
 
+#ifdef _WIN32
 static const char EMBED_MAGIC[16] = "VEGLIAEMBEDDED!";
+#endif
 
 /* ---------- 临时目录与清理 ---------- */
 static void mkdir_p(const char *path) {
@@ -179,7 +180,6 @@ static void redirect_user_dirs(void) {
   SETENV("XDG_CONFIG_HOME", "config");
   SETENV("XDG_RUNTIME_DIR", "run");
   SETENV("VEGLIA_WEBVIEW_DATA_DIR", "webkit");
-  SETENV("VEGLIA_GUI_DATA_DIR", "data");
   SETENV("TMPDIR", "tmp");
   SETENV("TMP", "tmp");
   SETENV("TEMP", "tmp");
@@ -224,6 +224,7 @@ static int default_port(const char *end) {
 }
 
 /* Windows 单 exe：尾部格式 [launcher][backend][resources][magic(16)][u64 backend_len][u64 resource_len] */
+#ifdef _WIN32
 static int read_exact(FILE *f, void *buf, size_t n) { return fread(buf, 1, n, f) == n ? 0 : -1; }
 
 static int extract_file_range(FILE *f, long offset, unsigned long long len, const char *out) {
@@ -324,6 +325,7 @@ static int extract_embedded(const char *self, const char *backend_out, const cha
   fclose(f);
   return rc;
 }
+#endif /* _WIN32 */
 
 /* ---------- 进程管理 ---------- */
 #ifdef _WIN32
@@ -655,9 +657,9 @@ int main(int argc, char **argv) {
 #endif
 
   /* Windows 单 exe：若自身尾部嵌入了后端，释放到临时目录 */
-  static char embedded_backend[1300];
   if (!backend || !*backend) {
 #ifdef _WIN32
+    static char embedded_backend[1300];
     char ext_path[1300], rt_path[1300];
     char bname[64];
     snprintf(bname, sizeof bname, "veglia-%s.exe", g_end);
@@ -667,7 +669,6 @@ int main(int argc, char **argv) {
       backend = embedded_backend;
       snprintf(embedded_backend, sizeof embedded_backend, "%s", ext_path);
       snprintf(g_runtime, sizeof g_runtime, "%s", rt_path);
-      g_embedded = 1;
     }
 #endif
   }
