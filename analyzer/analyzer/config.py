@@ -163,10 +163,10 @@ def load_config(cli: dict[str, Any] | None = None) -> Config:
         ("HTTP_HOST", "http_host", str),
         ("HTTP_PORT", "http_port", int),
         ("DATA_DIR", "data_dir", str),
-        ("VEGLIA_REFIT_S", "refit_interval_s", float),
-        ("VEGLIA_HISTORY", "history_points", int),
-        ("VEGLIA_REGION", "region", str),
-        ("VEGLIA_DEVICE", "device", str),
+        ("REFIT_S", "refit_interval_s", float),
+        ("HISTORY", "history_points", int),
+        ("REGION", "region", str),
+        ("DEVICE", "device", str),
         ("MQTT_CLIENT_ID", "client_id", str),
     ]
     if (_e := _env("MQTT_URL")) is not None:
