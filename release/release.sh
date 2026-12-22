@@ -169,7 +169,7 @@ build_pub_backend() { # <plat> <arch> <outfile>
   local p="$1" a="$2" out="$3"
   case "$p" in
     macos)
-      local flag=""; [ "$a" = aarch64 ] && flag="arm64"
+      local flag="x86_64"; [ "$a" = aarch64 ] && flag="arm64"
       make -C "$PUB" BUILD="build-rel-$a" clean >/dev/null 2>&1
       make -C "$PUB" BUILD="build-rel-$a" ARCH="$flag" >/dev/null 2>&1 || return 1
       cp "$PUB/build-rel-$a/publisher" "$out" || return 1 ;;
